@@ -28,6 +28,12 @@ const SYMBOL_COLORS: Record<string, string> = {
   SOLUSDT: 'text-purple-400',
 };
 
+const SYMBOL_STRIPE: Record<string, string> = {
+  BTCUSDT: 'bg-amber-500',
+  ETHUSDT: 'bg-sky-500',
+  SOLUSDT: 'bg-purple-500',
+};
+
 // ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
 
 function ActionMenu({
@@ -114,12 +120,16 @@ function ActionMenu({
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
 export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerCardProps) {
-  const symbolColor = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
-  const isActive    = screener.status === 'active';
-  const ticker      = screener.symbol.replace('USDT', '');
+  const symbolColor  = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
+  const stripeColor  = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
+  const isActive     = screener.status === 'active';
+  const ticker       = screener.symbol.replace('USDT', '');
 
   return (
-    <Card>
+    <Card className="overflow-hidden !p-0">
+      {/* Colored top stripe */}
+      <div className={['h-0.5 w-full', stripeColor].join(' ')} />
+      <div className="p-5">
       {/* ── Row 1: status + actions ── */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
@@ -173,6 +183,7 @@ export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerC
         <span className="text-[10px] text-[var(--text-muted)]">
           {formatTime(screener.lastSignalAt)}
         </span>
+      </div>
       </div>
     </Card>
   );

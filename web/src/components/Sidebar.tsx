@@ -23,16 +23,16 @@ export function Sidebar({ title, subtitle, navItems, footer }: SidebarProps) {
   return (
     <aside className="w-60 shrink-0 h-full flex flex-col bg-[var(--surface)] border-r border-[var(--border)]">
       {/* Logo / Title */}
-      <div className="px-5 py-5 border-b border-[var(--border)]">
+      <div className="px-5 h-16 flex items-center border-b border-[var(--border)] shrink-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center shrink-0">
-            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(99,102,241,0.4)]">
+            <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
           <div>
-            <p className="text-sm font-semibold text-[var(--text)] leading-tight">{title}</p>
-            {subtitle && <p className="text-[10px] text-[var(--text-muted)] leading-tight">{subtitle}</p>}
+            <p className="text-sm font-semibold text-[var(--text)] leading-tight tracking-tight">{title}</p>
+            {subtitle && <p className="text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">{subtitle}</p>}
           </div>
         </div>
       </div>
@@ -49,13 +49,13 @@ export function Sidebar({ title, subtitle, navItems, footer }: SidebarProps) {
               key={item.href}
               href={item.href}
               className={[
-                'flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors',
+                'flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all duration-150',
                 active
-                  ? 'bg-indigo-600/15 text-indigo-400 font-medium'
-                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]',
+                  ? 'bg-indigo-600/15 text-indigo-300 font-medium border-l-2 border-indigo-500 pl-[10px]'
+                  : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] border-l-2 border-transparent pl-[10px]',
               ].join(' ')}
             >
-              <span className={active ? 'text-indigo-400' : ''}>{item.icon}</span>
+              <span className={active ? 'text-indigo-400' : 'text-[var(--text-muted)]'}>{item.icon}</span>
               {item.label}
             </Link>
           );
