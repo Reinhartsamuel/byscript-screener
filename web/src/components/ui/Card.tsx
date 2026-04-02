@@ -12,7 +12,8 @@ export function Card({ children, className = '', onClick }: CardProps) {
       onClick={onClick}
       className={[
         'bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5',
-        onClick ? 'cursor-pointer hover:border-[var(--border-light)] transition-colors' : '',
+        'shadow-[0_1px_3px_rgba(0,0,0,0.4),0_1px_2px_rgba(0,0,0,0.5)]',
+        onClick ? 'cursor-pointer hover:border-[var(--border-light)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.5)] transition-all duration-200' : '',
         className,
       ].join(' ')}
     >

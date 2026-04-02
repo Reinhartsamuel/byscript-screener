@@ -12,10 +12,10 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<Variant, string> = {
-  primary:   'bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-500',
-  secondary: 'bg-[var(--surface-2)] hover:bg-[var(--border-light)] text-[var(--text)] border border-[var(--border-light)]',
-  danger:    'bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-600/40',
-  ghost:     'bg-transparent hover:bg-[var(--surface-2)] text-[var(--text-muted)] border border-transparent',
+  primary:   'bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white border border-indigo-500/80 shadow-[0_1px_2px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1)]',
+  secondary: 'bg-[var(--surface-2)] hover:bg-[var(--border-light)] active:bg-[var(--surface)] text-[var(--text)] border border-[var(--border-light)] shadow-[0_1px_2px_rgba(0,0,0,0.3)]',
+  danger:    'bg-red-600/15 hover:bg-red-600/25 active:bg-red-600/30 text-red-400 border border-red-600/30',
+  ghost:     'bg-transparent hover:bg-[var(--surface-2)] active:bg-[var(--border)] text-[var(--text-muted)] border border-transparent',
 };
 
 const sizeClasses: Record<Size, string> = {

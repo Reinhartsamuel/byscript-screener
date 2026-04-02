@@ -34,27 +34,29 @@ function LoginForm() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] px-4">
-      {/* Background glow */}
+      {/* Background glows */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl" />
+        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-indigo-600/8 rounded-full blur-[80px]" />
+        <div className="absolute bottom-1/4 left-1/3 w-64 h-64 bg-purple-600/6 rounded-full blur-[60px]" />
+        <div className="absolute top-2/3 right-1/4 w-48 h-48 bg-sky-600/5 rounded-full blur-[50px]" />
       </div>
 
       <div className="relative w-full max-w-sm">
         {/* Logo */}
         <div className="flex items-center justify-center gap-3 mb-8">
-          <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center">
-            <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-[0_4px_16px_rgba(99,102,241,0.5)]">
+            <svg className="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </div>
           <div>
-            <p className="text-base font-bold text-[var(--text)]">Screener App</p>
+            <p className="text-base font-bold text-[var(--text)] tracking-tight">Screener App</p>
             <p className="text-xs text-[var(--text-muted)]">EMA Cross Monitor</p>
           </div>
         </div>
 
         {/* Card */}
-        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-8 shadow-2xl">
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-8 shadow-[0_8px_32px_rgba(0,0,0,0.6),0_2px_8px_rgba(0,0,0,0.4)]">
           <h2 className="text-lg font-semibold text-[var(--text)] mb-1">Welcome back</h2>
           <p className="text-sm text-[var(--text-muted)] mb-6">Sign in to your account</p>
 
