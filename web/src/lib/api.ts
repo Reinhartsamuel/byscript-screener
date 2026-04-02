@@ -77,7 +77,7 @@ export interface TelegramStatus {
 
 export interface TelegramConnectRequest {
   botUsername: string;
-  deepLink:    string;           // e.g. "https://t.me/ByScriptBot?start=TOKEN"
+  deepLink:    string;           // e.g. "https://t.me/byScriptScreenerBot?start=TOKEN"
 }
 
 export interface TelegramVerifyResult {
@@ -99,7 +99,7 @@ export async function requestTelegramConnect(): Promise<TelegramConnectRequest> 
   await sleep(400);
   return {
     botUsername: '@byScriptScreenerBot',
-    deepLink:    'https://t.me/ByScriptBot',
+    deepLink:    'https://t.me/byScriptScreenerBot',
   };
 }
 
