@@ -4,6 +4,12 @@ import { expandedPairs } from '../config/scanPairs';
 import { getRecentSignals } from '../persistence/repositories/signalRepo';
 import { getEmaState } from '../persistence/redis';
 import { logger } from '../utils/logger';
+import {
+  getConnection,
+  createPendingConnection,
+  removeConnection,
+  sendToUser,
+} from '../dispatcher/telegramConnect';
 
 // ─── AppStatus ────────────────────────────────────────────────────────────────
 
@@ -198,6 +204,92 @@ export function createApp(): express.Application {
       logger.error('[Server] /status error:', err);
       res.status(500).json({ error: 'Internal error' });
     }
+  });
+
+  // ── Telegram user connection ───────────────────────────────────────────────
+
+  const BOT_USERNAME = '@byScriptScreenerBot';
+
+  function getUserId(req: Request): string | null {
+    const id = req.headers['x-user-id'];
+    return typeof id === 'string' && id.trim() ? id.trim() : null;
+  }
+
+  /** GET /telegram/status — is this user's Telegram account connected? */
+  app.get('/telegram/status', (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    if (!userId) { res.status(400).json({ error: 'X-User-Id header required' }); return; }
+
+    const conn = getConnection(userId);
+    res.json({
+      connected:   !!conn,
+      botUsername: BOT_USERNAME,
+      ...(conn && {
+        displayName: conn.firstName,
+        username:    conn.username ? `@${conn.username}` : undefined,
+      }),
+    });
+  });
+
+  /** POST /telegram/connect/request — start verification; returns bot info + deep link */
+  app.post('/telegram/connect/request', (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    if (!userId) { res.status(400).json({ error: 'X-User-Id header required' }); return; }
+
+    if (!config.telegram.botToken) {
+      res.status(503).json({ error: 'Bot not configured — set TELEGRAM_BOT_TOKEN' });
+      return;
+    }
+
+    const token = createPendingConnection(userId);
+    res.json({
+      botUsername: BOT_USERNAME,
+      deepLink:    `https://t.me/byScriptScreenerBot?start=${token}`,
+    });
+  });
+
+  /** POST /telegram/connect/verify — check if user completed the /start handshake */
+  app.post('/telegram/connect/verify', (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    if (!userId) { res.status(400).json({ error: 'X-User-Id header required' }); return; }
+
+    const conn = getConnection(userId);
+    if (!conn) {
+      res.json({ success: false });
+      return;
+    }
+
+    res.json({
+      success:     true,
+      displayName: conn.firstName,
+      username:    conn.username ? `@${conn.username}` : undefined,
+    });
+  });
+
+  /** POST /telegram/test — send a test alert to the connected user */
+  app.post('/telegram/test', async (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    if (!userId) { res.status(400).json({ error: 'X-User-Id header required' }); return; }
+
+    const conn = getConnection(userId);
+    if (!conn) { res.status(400).json({ error: 'Telegram not connected' }); return; }
+
+    const result = await sendToUser(
+      conn.chatId,
+      '🔔 <b>Test Alert</b>\n\nYour Screener App notifications are working correctly!\n\n<i>This is a test message sent from your connected account.</i>',
+    );
+
+    res.json({ sent: result.ok });
+  });
+
+  /** POST /telegram/disconnect — remove this user's Telegram connection */
+  app.post('/telegram/disconnect', (req: Request, res: Response) => {
+    const userId = getUserId(req);
+    if (!userId) { res.status(400).json({ error: 'X-User-Id header required' }); return; }
+
+    removeConnection(userId);
+    logger.info(`[TelegramConnect] User ${userId} disconnected`);
+    res.json({ ok: true });
   });
 
   return app;

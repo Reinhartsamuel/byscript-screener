@@ -62,11 +62,8 @@ export async function getBackendHealth(): Promise<{ status: string; ts: string }
 }
 
 // ─── Telegram User Connection API ─────────────────────────────────────────────
-// Contract for connecting a user's Telegram account to the system bot.
+// Calls are proxied via Next.js rewrites: /api/backend/* → http://localhost:3000/*
 // Bot token is NEVER exposed to the frontend — it lives only on the backend.
-//
-// TODO: replace each mock implementation with a real fetch() call when the
-//       backend endpoints are ready.
 
 export interface TelegramStatus {
   connected:    boolean;
@@ -86,44 +83,66 @@ export interface TelegramVerifyResult {
   username?:    string;
 }
 
-/** GET /api/telegram/status — current connection state for the logged-in user */
+/** Reads the current user's ID from localStorage (set by AuthProvider). */
+function getUserIdHeader(): Record<string, string> {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('screener_user') : null;
+    if (raw) {
+      const user = JSON.parse(raw) as { id?: number; email?: string };
+      const id = user.id ?? user.email ?? 'unknown';
+      return { 'X-User-Id': String(id) };
+    }
+  } catch {
+    // ignore
+  }
+  return { 'X-User-Id': 'unknown' };
+}
+
+/** GET /telegram/status — current connection state for the logged-in user */
 export async function getTelegramStatus(): Promise<TelegramStatus> {
-  // TODO: replace with real fetch('/api/telegram/status')
-  await sleep(300);
-  return { connected: false, botUsername: '@byScriptScreenerBot' };
+  const res = await fetch('/api/backend/telegram/status', {
+    cache:   'no-store',
+    headers: getUserIdHeader(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<TelegramStatus>;
 }
 
-/** POST /api/telegram/connect/request — registers a pending verification and returns bot info */
+/** POST /telegram/connect/request — registers a pending verification and returns bot info */
 export async function requestTelegramConnect(): Promise<TelegramConnectRequest> {
-  // TODO: replace with real fetch('/api/telegram/connect/request', { method: 'POST' })
-  await sleep(400);
-  return {
-    botUsername: '@byScriptScreenerBot',
-    deepLink:    'https://t.me/byScriptScreenerBot',
-  };
+  const res = await fetch('/api/backend/telegram/connect/request', {
+    method:  'POST',
+    headers: getUserIdHeader(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<TelegramConnectRequest>;
 }
 
-/** POST /api/telegram/connect/verify — checks if the user has sent /start to the bot */
+/** POST /telegram/connect/verify — checks if the user has sent /start to the bot */
 export async function verifyTelegramConnect(): Promise<TelegramVerifyResult> {
-  // TODO: replace with real fetch('/api/telegram/connect/verify', { method: 'POST' })
-  await sleep(1500);
-  // Mock: always succeeds. In production, backend checks its pending-connection store.
-  return { success: true, displayName: 'Edwin A.', username: '@edwinardyanto' };
+  const res = await fetch('/api/backend/telegram/connect/verify', {
+    method:  'POST',
+    headers: getUserIdHeader(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<TelegramVerifyResult>;
 }
 
-/** POST /api/telegram/test — sends a test alert to the connected chat */
+/** POST /telegram/test — sends a test alert to the connected chat */
 export async function sendTelegramTest(): Promise<{ sent: boolean }> {
-  // TODO: replace with real fetch('/api/telegram/test', { method: 'POST' })
-  await sleep(1000);
-  return { sent: true };
+  const res = await fetch('/api/backend/telegram/test', {
+    method:  'POST',
+    headers: getUserIdHeader(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<{ sent: boolean }>;
 }
 
-/** POST /api/telegram/disconnect — removes the user's Telegram connection */
+/** POST /telegram/disconnect — removes the user's Telegram connection */
 export async function disconnectTelegram(): Promise<void> {
-  // TODO: replace with real fetch('/api/telegram/disconnect', { method: 'POST' })
-  await sleep(400);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((res) => setTimeout(res, ms));
+  const res = await fetch('/api/backend/telegram/disconnect', {
+    method:  'POST',
+    headers: getUserIdHeader(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
 }
