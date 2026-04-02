@@ -98,6 +98,7 @@ async function runLive(): Promise<void> {
 
   // ── Log active dev flags ──────────────────────────────────────────────────
   if (config.flags.dryRun)          logger.warn('[Config] DRY_RUN=true — Postgres suppressed');
+  if (config.flags.feedsDisabled)   logger.warn('[Config] FEEDS_DISABLED=true — market data feeds will not start');
   if (config.flags.redisDisabled)   logger.warn('[Config] REDIS_DISABLED=true — in-memory EMA state and dedup');
   if (config.flags.postgresDisabled) logger.warn('[Config] POSTGRES_DISABLED=true — signal persistence skipped');
   logTelegramStatus();
@@ -139,6 +140,22 @@ async function runLive(): Promise<void> {
 
   // ── Start Telegram update polling (for user connection flow) ─────────────────
   startPolling();
+
+  // ── Feeds: skip entirely when FEEDS_DISABLED=true (or DRY_RUN=true) ──────────
+  if (config.flags.feedsDisabled) {
+    logger.warn('[Config] FEEDS_DISABLED=true — market data feeds skipped, HTTP + Telegram only');
+
+    const shutdown = async (signal: string): Promise<void> => {
+      logger.info(`[Main] Received ${signal}, shutting down...`);
+      stopPolling();
+      await closePool();
+      await closeRedis();
+      process.exit(0);
+    };
+    process.on('SIGINT',  () => void shutdown('SIGINT'));
+    process.on('SIGTERM', () => void shutdown('SIGTERM'));
+    return;
+  }
 
   // ── Create shared MultiFeed (one WS for all pairs) ──────────────────────────
   const multiFeed = provider === 'binance'
