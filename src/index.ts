@@ -6,6 +6,7 @@ import { HistoricalFeed } from './feed/historicalFeed';
 import { BinanceMultiFeed } from './feed/binanceMultiFeed';
 import { KrakenMultiFeed } from './feed/krakenMultiFeed';
 import { createApp, startServer, appStatus } from './server/app';
+import { startPolling, stopPolling } from './dispatcher/telegramConnect';
 import { closePool, query } from './persistence/db';
 import { closeRedis, getRedis } from './persistence/redis';
 import { logger } from './utils/logger';
@@ -38,6 +39,7 @@ async function runReplay(): Promise<void> {
   // Start HTTP server first so /health and /status are reachable during replay
   const app = createApp();
   startServer(app);
+  startPolling();
 
   const scanner = new Scanner(
     {
@@ -135,6 +137,9 @@ async function runLive(): Promise<void> {
   const app = createApp();
   startServer(app);
 
+  // ── Start Telegram update polling (for user connection flow) ─────────────────
+  startPolling();
+
   // ── Create shared MultiFeed (one WS for all pairs) ──────────────────────────
   const multiFeed = provider === 'binance'
     ? new BinanceMultiFeed(pairs, {
@@ -174,6 +179,7 @@ async function runLive(): Promise<void> {
   // ── Graceful shutdown ───────────────────────────────────────────────────────
   const shutdown = async (signal: string): Promise<void> => {
     logger.info(`[Main] Received ${signal}, shutting down...`);
+    stopPolling();
     scanners.forEach((s) => s.stop());
     multiFeed.stop();
     await closePool();
