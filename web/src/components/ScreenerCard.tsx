@@ -1,10 +1,15 @@
-import React from 'react';
+'use client';
+
+import React, { useRef, useState, useEffect } from 'react';
 import { Card } from './ui/Card';
 import { Badge, StatusDot } from './ui/Badge';
 import type { MockScreener } from '@/lib/mock';
 
 interface ScreenerCardProps {
   screener: MockScreener;
+  onEdit:   (s: MockScreener) => void;
+  onToggle: (id: number) => void;
+  onDelete: (id: number) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -23,57 +28,148 @@ const SYMBOL_COLORS: Record<string, string> = {
   SOLUSDT: 'text-purple-400',
 };
 
-export function ScreenerCard({ screener }: ScreenerCardProps) {
+// ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
+
+function ActionMenu({
+  screener,
+  onEdit,
+  onToggle,
+  onDelete,
+}: Omit<ScreenerCardProps, 'screener'> & { screener: MockScreener }) {
+  const [open,    setOpen]    = useState(false);
+  const menuRef               = useRef<HTMLDivElement>(null);
+
+  // Close when clicking outside
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  return (
+    <div ref={menuRef} className="relative">
+      <button
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
+        className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] transition-colors"
+      >
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="5"  r="1.5" />
+          <circle cx="12" cy="12" r="1.5" />
+          <circle cx="12" cy="19" r="1.5" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-8 z-20 w-40 bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden">
+          <button
+            onClick={() => { setOpen(false); onEdit(screener); }}
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-[var(--text)] hover:bg-[var(--surface-2)] transition-colors text-left"
+          >
+            <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            Edit
+          </button>
+          <button
+            onClick={() => { setOpen(false); onToggle(screener.id); }}
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-[var(--text)] hover:bg-[var(--surface-2)] transition-colors text-left"
+          >
+            {screener.status === 'active' ? (
+              <>
+                <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" />
+                </svg>
+                Pause
+              </>
+            ) : (
+              <>
+                <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                Resume
+              </>
+            )}
+          </button>
+          <div className="border-t border-[var(--border)]" />
+          <button
+            onClick={() => { setOpen(false); onDelete(screener.id); }}
+            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-red-400 hover:bg-red-900/20 transition-colors text-left"
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="3 6 5 6 21 6" strokeLinecap="round" /><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6" strokeLinecap="round" strokeLinejoin="round" /><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" strokeLinecap="round" />
+            </svg>
+            Delete
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── ScreenerCard ─────────────────────────────────────────────────────────────
+
+export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerCardProps) {
   const symbolColor = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
   const isActive    = screener.status === 'active';
+  const ticker      = screener.symbol.replace('USDT', '');
 
   return (
     <Card>
-      {/* Header */}
-      <div className="flex items-start justify-between mb-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className={['text-sm font-bold', symbolColor].join(' ')}>
-              {screener.symbol.replace('USDT', '')}
-            </span>
-            <span className="text-xs bg-[var(--surface-2)] border border-[var(--border-light)] text-[var(--text-muted)] px-1.5 py-0.5 rounded-md font-mono">
-              {screener.timeframe}
-            </span>
-          </div>
-          <p className="text-xs text-[var(--text-muted)]">{screener.name}</p>
-        </div>
+      {/* ── Row 1: status + actions ── */}
+      <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <StatusDot active={isActive} />
           <Badge variant={isActive ? 'success' : 'neutral'}>
             {isActive ? 'Active' : 'Paused'}
           </Badge>
         </div>
+        <ActionMenu
+          screener={screener}
+          onEdit={onEdit}
+          onToggle={onToggle}
+          onDelete={onDelete}
+        />
       </div>
 
-      {/* EMA info */}
-      <div className="flex items-center gap-3 mb-4">
-        <div className="flex items-center gap-1.5 text-xs">
-          <span className="text-[var(--text-muted)]">EMA</span>
-          <span className="text-indigo-400 font-mono font-medium">{screener.emaFast}</span>
-          <span className="text-[var(--text-faint)]">/</span>
-          <span className="text-indigo-300 font-mono font-medium">{screener.emaSlow}</span>
-        </div>
+      {/* ── Row 2: asset + timeframe ── */}
+      <div className="flex items-baseline justify-between mb-1">
+        <span className={['text-xl font-bold tracking-tight', symbolColor].join(' ')}>
+          {ticker}
+          <span className="text-[var(--text-muted)] font-normal text-sm">/USDT</span>
+        </span>
+        <span className="font-mono text-sm font-semibold bg-[var(--surface-2)] border border-[var(--border-light)] text-[var(--text-muted)] px-2 py-0.5 rounded-lg">
+          {screener.timeframe}
+        </span>
       </div>
 
-      {/* Divider */}
+      {/* ── Row 3: screener name ── */}
+      <p className="text-xs text-[var(--text-muted)] mb-4 truncate">{screener.name}</p>
+
+      {/* ── Row 4: rule ── */}
+      <div className="flex items-center gap-1.5 mb-4 text-xs">
+        <span className="text-[var(--text-muted)]">EMA</span>
+        <span className="font-mono font-semibold text-indigo-400">{screener.emaFast}</span>
+        <span className="text-[var(--text-muted)]">crosses</span>
+        <span className="font-mono font-semibold text-indigo-300">{screener.emaSlow}</span>
+      </div>
+
+      {/* ── Divider ── */}
       <div className="border-t border-[var(--border)] mb-3" />
 
-      {/* Last signal */}
+      {/* ── Row 5: last signal ── */}
       <div className="flex items-center justify-between">
-        <div>
-          {screener.lastSignal ? (
-            <Badge variant={screener.lastSignal === 'bullish_cross' ? 'success' : 'danger'}>
-              {screener.lastSignal === 'bullish_cross' ? '▲ Bullish' : '▼ Bearish'}
-            </Badge>
-          ) : (
-            <span className="text-xs text-[var(--text-muted)]">No signal yet</span>
-          )}
-        </div>
+        {screener.lastSignal ? (
+          <Badge variant={screener.lastSignal === 'bullish_cross' ? 'success' : 'danger'}>
+            {screener.lastSignal === 'bullish_cross' ? '▲ Bullish' : '▼ Bearish'}
+          </Badge>
+        ) : (
+          <span className="text-xs text-[var(--text-muted)] italic">No signal yet</span>
+        )}
         <span className="text-[10px] text-[var(--text-muted)]">
           {formatTime(screener.lastSignalAt)}
         </span>

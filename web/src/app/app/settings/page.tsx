@@ -5,125 +5,88 @@ import { Topbar } from '@/components/Topbar';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { TelegramConnectionCard } from '@/components/TelegramConnectionCard';
 import { useAuth } from '@/lib/auth';
 
-function Toggle({ enabled, onChange }: { enabled: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={enabled}
-      onClick={() => onChange(!enabled)}
-      className={[
-        'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-        enabled ? 'bg-indigo-600' : 'bg-[var(--border-light)]',
-      ].join(' ')}
-    >
-      <span
-        className={[
-          'inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
-          enabled ? 'translate-x-6' : 'translate-x-1',
-        ].join(' ')}
-      />
-    </button>
-  );
-}
+// ─── Toast ────────────────────────────────────────────────────────────────────
 
 function Toast({ msg, type }: { msg: string; type: 'success' | 'error' }) {
   return (
     <div
       className={[
-        'fixed bottom-6 right-6 px-4 py-3 rounded-lg border text-sm font-medium shadow-lg z-50',
+        'fixed bottom-6 right-6 px-4 py-3 rounded-xl border text-sm font-medium shadow-xl z-50 flex items-center gap-2',
         type === 'success'
-          ? 'bg-emerald-900/80 border-emerald-700/60 text-emerald-300'
-          : 'bg-red-900/80 border-red-700/60 text-red-300',
+          ? 'bg-emerald-900/90 border-emerald-700/60 text-emerald-300'
+          : 'bg-red-900/90 border-red-700/60 text-red-300',
       ].join(' ')}
     >
+      {type === 'success' ? (
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <polyline points="20 6 9 17 4 12" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+      )}
       {msg}
     </div>
   );
 }
 
+// ─── Settings page ────────────────────────────────────────────────────────────
+
 export default function SettingsPage() {
   const { user } = useAuth();
 
-  // Telegram state
-  const [telegramEnabled, setTelegramEnabled] = useState(true);
-  const [botToken,        setBotToken]        = useState('');
-  const [chatId,          setChatId]          = useState('');
-  const [testing,         setTesting]         = useState(false);
-
-  // Account state
   const [displayName, setDisplayName] = useState(user?.name ?? '');
   const [toast,       setToast]       = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
+
+  // Security fields
+  const [currentPw,  setCurrentPw]  = useState('');
+  const [newPw,      setNewPw]      = useState('');
+  const [confirmPw,  setConfirmPw]  = useState('');
+  const [pwError,    setPwError]    = useState('');
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 3000);
   };
 
-  const handleTestTelegram = async () => {
-    setTesting(true);
-    await new Promise((r) => setTimeout(r, 1200));
-    setTesting(false);
-    showToast('Test message sent to Telegram!');
+  const handleSaveAccount = () => {
+    if (!displayName.trim()) { showToast('Display name cannot be empty', 'error'); return; }
+    showToast('Account updated');
   };
 
-  const handleSaveTelegram = () => showToast('Telegram settings saved');
-  const handleSaveAccount  = () => showToast('Account updated');
+  const handleChangePassword = () => {
+    setPwError('');
+    if (!currentPw) { setPwError('Enter your current password'); return; }
+    if (newPw.length < 6) { setPwError('New password must be at least 6 characters'); return; }
+    if (newPw !== confirmPw) { setPwError('Passwords do not match'); return; }
+    showToast('Password changed');
+    setCurrentPw(''); setNewPw(''); setConfirmPw('');
+  };
 
   return (
     <>
-      <Topbar title="Settings" />
+      <Topbar title="Settings" subtitle="Manage your account and notifications" />
 
-      <div className="p-6 max-w-2xl space-y-6">
+      <div className="p-6 max-w-2xl space-y-5">
 
-        {/* ── Telegram ── */}
+        {/* ── 1. Telegram Connection ── */}
+        <TelegramConnectionCard />
+
+        {/* ── 2. Account ── */}
         <Card>
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--text)]">Telegram Alerts</h2>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">Receive EMA cross signals via Telegram bot</p>
-            </div>
-            <Toggle enabled={telegramEnabled} onChange={setTelegramEnabled} />
-          </div>
+          <h2 className="text-sm font-semibold text-[var(--text)] mb-1">Account</h2>
+          <p className="text-xs text-[var(--text-muted)] mb-5">Update your display name</p>
 
-          <div className={['space-y-4 transition-opacity', !telegramEnabled ? 'opacity-40 pointer-events-none' : ''].join(' ')}>
-            <Input
-              label="Bot Token"
-              type="password"
-              value={botToken}
-              onChange={(e) => setBotToken(e.target.value)}
-              placeholder="110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"
-              hint="From @BotFather on Telegram"
-            />
-            <Input
-              label="Chat ID"
-              value={chatId}
-              onChange={(e) => setChatId(e.target.value)}
-              placeholder="-100123456789"
-              hint="Your group or channel chat ID"
-            />
-
-            <div className="flex gap-3 pt-1">
-              <Button variant="secondary" size="sm" loading={testing} onClick={handleTestTelegram}>
-                Send Test Message
-              </Button>
-              <Button size="sm" onClick={handleSaveTelegram}>
-                Save
-              </Button>
-            </div>
-          </div>
-        </Card>
-
-        {/* ── Account ── */}
-        <Card>
-          <h2 className="text-sm font-semibold text-[var(--text)] mb-5">Account</h2>
           <div className="space-y-4">
             <Input
               label="Display Name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Your name"
             />
             <Input
               label="Email"
@@ -132,15 +95,47 @@ export default function SettingsPage() {
               disabled
               hint="Email cannot be changed"
             />
-            <div className="border-t border-[var(--border)] pt-4">
-              <p className="text-sm font-medium text-[var(--text)] mb-3">Change Password</p>
-              <div className="space-y-3">
-                <Input label="Current Password" type="password" placeholder="••••••••" />
-                <Input label="New Password"     type="password" placeholder="••••••••" />
-                <Input label="Confirm Password" type="password" placeholder="••••••••" />
-              </div>
+            <div className="pt-1">
+              <Button size="sm" onClick={handleSaveAccount}>Save Account</Button>
             </div>
-            <Button size="sm" onClick={handleSaveAccount}>Save Changes</Button>
+          </div>
+        </Card>
+
+        {/* ── 3. Security ── */}
+        <Card>
+          <h2 className="text-sm font-semibold text-[var(--text)] mb-1">Security</h2>
+          <p className="text-xs text-[var(--text-muted)] mb-5">Change your login password</p>
+
+          <div className="space-y-3">
+            <Input
+              label="Current Password"
+              type="password"
+              value={currentPw}
+              onChange={(e) => setCurrentPw(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="current-password"
+            />
+            <Input
+              label="New Password"
+              type="password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="new-password"
+              hint="Minimum 6 characters"
+            />
+            <Input
+              label="Confirm New Password"
+              type="password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="new-password"
+              error={pwError}
+            />
+            <div className="pt-1">
+              <Button size="sm" onClick={handleChangePassword}>Change Password</Button>
+            </div>
           </div>
         </Card>
 
