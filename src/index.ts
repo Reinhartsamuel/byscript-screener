@@ -1,9 +1,10 @@
 import 'dotenv/config';
 import { config } from './config/env';
+import { expandedPairs } from './config/scanPairs';
 import { Scanner, FeedFactory } from './worker/scanner';
 import { HistoricalFeed } from './feed/historicalFeed';
-import { KrakenFeed } from './feed/krakenFeed';
-import { BinanceFeed } from './feed/binanceFeed';
+import { BinanceMultiFeed } from './feed/binanceMultiFeed';
+import { KrakenMultiFeed } from './feed/krakenMultiFeed';
 import { createApp, startServer, appStatus } from './server/app';
 import { closePool, query } from './persistence/db';
 import { closeRedis, getRedis } from './persistence/redis';
@@ -78,25 +79,25 @@ async function runReplay(): Promise<void> {
 // ─── Live mode ────────────────────────────────────────────────────────────────
 
 async function runLive(): Promise<void> {
-  const feedLabel = config.app.marketDataProvider === 'binance'
-    ? 'Binance Futures WebSocket'
-    : `Kraken WebSocket v2 (${config.kraken.symbol})`;
+  // ── Load scan pairs from scan_config.json ───────────────────────────────────
+  const pairs       = expandedPairs();
+  const uniqueSyms  = new Set(pairs.map((p) => p.symbol)).size;
+  const provider    = config.app.marketDataProvider;
+  const feedLabel   = provider === 'binance'
+    ? 'Binance Futures WebSocket (combined stream)'
+    : `Kraken WebSocket v2 (multi-subscribe)`;
 
   logger.info('=== Screener App — Live Mode ===');
   logger.info(`Provider:  ${feedLabel}`);
-  logger.info(`Symbol:    ${config.scanner.symbol} | Timeframe: ${config.scanner.timeframe}`);
-  logger.info(`EMA:       fast=${config.scanner.emaFast} / slow=${config.scanner.emaSlow}`);
+  logger.info(`Pairs:     ${pairs.length} streams — ${uniqueSyms} symbols`);
+  pairs.forEach((p) =>
+    logger.info(`           ${p.symbol} ${p.timeframe}  EMA${p.emaFast}/${p.emaSlow}`),
+  );
 
   // ── Log active dev flags ──────────────────────────────────────────────────
-  if (config.flags.dryRun) {
-    logger.warn('[Config] DRY_RUN=true — Postgres suppressed');
-  }
-  if (config.flags.redisDisabled) {
-    logger.warn('[Config] REDIS_DISABLED=true — using in-memory EMA state and dedup store');
-  }
-  if (config.flags.postgresDisabled) {
-    logger.warn('[Config] POSTGRES_DISABLED=true — signal persistence skipped');
-  }
+  if (config.flags.dryRun)          logger.warn('[Config] DRY_RUN=true — Postgres suppressed');
+  if (config.flags.redisDisabled)   logger.warn('[Config] REDIS_DISABLED=true — in-memory EMA state and dedup');
+  if (config.flags.postgresDisabled) logger.warn('[Config] POSTGRES_DISABLED=true — signal persistence skipped');
   logTelegramStatus();
 
   // ── Probe: PostgreSQL ───────────────────────────────────────────────────────
@@ -109,14 +110,7 @@ async function runLive(): Promise<void> {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('[DB] Cannot connect to PostgreSQL:', msg);
-      logger.error('[DB] ──────────────────────────────────────────────────────');
-      logger.error('[DB] Fix options:');
-      logger.error('[DB]   1. Install PostgreSQL: brew install postgresql@16');
-      logger.error('[DB]   2. Start service:      brew services start postgresql@16');
-      logger.error('[DB]   3. Create database:    createdb screener_db');
-      logger.error('[DB]   4. Run migration:      npm run migrate');
-      logger.error('[DB]   OR set POSTGRES_DISABLED=true in .env to skip persistence');
-      logger.error('[DB] ──────────────────────────────────────────────────────');
+      logger.error('[DB] Fix: set POSTGRES_DISABLED=true or start PostgreSQL (brew services start postgresql@16)');
       process.exit(1);
     }
   }
@@ -132,13 +126,7 @@ async function runLive(): Promise<void> {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('[Redis] Cannot connect to Redis:', msg);
-      logger.error('[Redis] ──────────────────────────────────────────────────');
-      logger.error('[Redis] Fix options:');
-      logger.error('[Redis]   1. Install Redis: brew install redis');
-      logger.error('[Redis]   2. Start service: brew services start redis');
-      logger.error('[Redis]   3. Verify:        redis-cli ping  # should reply PONG');
-      logger.error('[Redis]   OR set REDIS_DISABLED=true in .env to use in-memory fallback');
-      logger.error('[Redis] ──────────────────────────────────────────────────');
+      logger.error('[Redis] Fix: set REDIS_DISABLED=true or start Redis (brew services start redis)');
       process.exit(1);
     }
   }
@@ -147,47 +135,54 @@ async function runLive(): Promise<void> {
   const app = createApp();
   startServer(app);
 
-  // ── Build feed factory based on configured provider ─────────────────────────
-  const liveFeedFactory: FeedFactory =
-    config.app.marketDataProvider === 'binance'
-      ? (cb) =>
-          new BinanceFeed({
-            symbol:         config.scanner.symbol,
-            interval:       config.scanner.timeframe,
-            onCandleClosed: cb,
-          })
-      : (cb) =>
-          new KrakenFeed({
-            symbol:         config.scanner.symbol,
-            krakenSymbol:   config.kraken.symbol,
-            interval:       config.scanner.timeframe,
-            onCandleClosed: cb,
-          });
+  // ── Create shared MultiFeed (one WS for all pairs) ──────────────────────────
+  const multiFeed = provider === 'binance'
+    ? new BinanceMultiFeed(pairs, {
+        wsUrl:   config.binance.wsUrl,
+        restUrl: config.binance.restUrl,
+      })
+    : new KrakenMultiFeed(pairs, {
+        wsUrl:         config.kraken.wsUrl,
+        tlsSkipVerify: config.kraken.tlsSkipVerify,
+      });
 
-  // ── Start scanner worker ────────────────────────────────────────────────────
-  const scanner = new Scanner(
-    {
-      symbol:    config.scanner.symbol,
-      timeframe: config.scanner.timeframe,
-      emaFast:   config.scanner.emaFast,
-      emaSlow:   config.scanner.emaSlow,
-    },
-    liveFeedFactory,
-  );
+  // ── Create one Scanner per pair, each backed by a routed feed ───────────────
+  const scanners = pairs.map((pair) => {
+    const feedFactory: FeedFactory = (onCandleClosed) =>
+      multiFeed.getRoutedFeed(pair, onCandleClosed);
 
-  await scanner.start();
+    return new Scanner(
+      {
+        symbol:    pair.symbol,
+        timeframe: pair.timeframe,
+        emaFast:   pair.emaFast,
+        emaSlow:   pair.emaSlow,
+      },
+      feedFactory,
+    );
+  });
+
+  // ── Step 1: Start all scanners (registers callbacks, Redis restore) ──────────
+  // Must complete before multiFeed.start() so the callback registry is fully
+  // populated before bootstrap candles are dispatched.
+  await Promise.all(scanners.map((s) => s.start()));
+  logger.info(`[Main] All ${scanners.length} scanner callbacks registered`);
+
+  // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
+  await multiFeed.start();
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────
   const shutdown = async (signal: string): Promise<void> => {
     logger.info(`[Main] Received ${signal}, shutting down...`);
-    scanner.stop();
+    scanners.forEach((s) => s.stop());
+    multiFeed.stop();
     await closePool();
     await closeRedis();
     logger.info('[Main] Shutdown complete');
     process.exit(0);
   };
 
-  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGINT',  () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
   process.on('uncaughtException', (err: Error) => {
