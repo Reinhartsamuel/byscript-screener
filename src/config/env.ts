@@ -26,6 +26,7 @@ function flag(key: string): boolean {
 
 const historicalReplay = flag('HISTORICAL_REPLAY');
 const dryRun           = flag('DRY_RUN');
+const feedsDisabled    = flag('FEEDS_DISABLED') || dryRun;
 
 // Redis / Postgres: auto-disabled in replay and dry-run modes.
 const redisDisabled    = flag('REDIS_DISABLED') || historicalReplay;
@@ -88,6 +89,7 @@ export const config = {
     redisDisabled,
     postgresDisabled,
     telegramDisabled,
+    feedsDisabled,
     dryRun,
     historicalReplay,
   },

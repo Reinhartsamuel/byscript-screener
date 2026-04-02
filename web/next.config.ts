@@ -1,6 +1,11 @@
 import type { NextConfig } from 'next';
 import path from 'path';
 
+// BACKEND_URL can be set to any URL, e.g.:
+//   local dev:  http://localhost:3000   (default)
+//   Railway:    https://xxx.railway.app
+const BACKEND_URL = process.env.BACKEND_URL ?? 'http://localhost:3000';
+
 const nextConfig: NextConfig = {
   // Silence "multiple lockfiles" warning when nested inside the monorepo root
   outputFileTracingRoot: path.join(__dirname, '../'),
@@ -8,8 +13,8 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
-        source: '/api/backend/:path*',
-        destination: 'http://localhost:3000/:path*',
+        source:      '/api/backend/:path*',
+        destination: `${BACKEND_URL}/:path*`,
       },
     ];
   },
