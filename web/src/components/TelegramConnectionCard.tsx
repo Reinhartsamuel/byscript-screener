@@ -44,7 +44,7 @@ function StatusPill({ state }: { state: ConnectionState }) {
 export function TelegramConnectionCard() {
   const [state,       setState]       = useState<ConnectionState>('loading');
   const [status,      setStatus]      = useState<TelegramStatus | null>(null);
-  const [deepLink,    setDeepLink]    = useState('https://t.me/ByScriptBot');
+  const [deepLink,    setDeepLink]    = useState('https://t.me/byScriptScreenerBot');
   const [botUsername, setBotUsername] = useState('@ByScriptBot');
   const [testSending, setTestSending] = useState(false);
   const [toast,       setToast]       = useState<string | null>(null);

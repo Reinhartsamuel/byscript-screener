@@ -70,7 +70,7 @@ export async function getBackendHealth(): Promise<{ status: string; ts: string }
 
 export interface TelegramStatus {
   connected:    boolean;
-  botUsername:  string;          // e.g. "@ByScriptBot" — always shown
+  botUsername:  string;          // e.g. "@byScriptScreenerBot" — always shown
   displayName?: string;          // e.g. "Edwin A." — present when connected
   username?:    string;          // e.g. "@edwinardyanto" — present when connected
 }
@@ -90,7 +90,7 @@ export interface TelegramVerifyResult {
 export async function getTelegramStatus(): Promise<TelegramStatus> {
   // TODO: replace with real fetch('/api/telegram/status')
   await sleep(300);
-  return { connected: false, botUsername: '@ByScriptBot' };
+  return { connected: false, botUsername: '@byScriptScreenerBot' };
 }
 
 /** POST /api/telegram/connect/request — registers a pending verification and returns bot info */
@@ -98,7 +98,7 @@ export async function requestTelegramConnect(): Promise<TelegramConnectRequest> 
   // TODO: replace with real fetch('/api/telegram/connect/request', { method: 'POST' })
   await sleep(400);
   return {
-    botUsername: '@ByScriptBot',
+    botUsername: '@byScriptScreenerBot',
     deepLink:    'https://t.me/ByScriptBot',
   };
 }
