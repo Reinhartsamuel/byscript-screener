@@ -6,7 +6,7 @@ export type DeliveryStatus = 'sent' | 'failed';
 
 export interface TelegramDeliveryRow {
   id: number;
-  signal_event_id: number;
+  signal_id: number;
   chat_id: string;
   status: DeliveryStatus;
   response_payload: Record<string, unknown> | null;
@@ -26,8 +26,8 @@ export async function insertDelivery(params: {
     return;
   }
   await query(
-    `INSERT INTO telegram_deliveries
-       (signal_event_id, chat_id, status, response_payload, sent_at)
+    `INSERT INTO screener_telegram_deliveries
+       (signal_id, chat_id, status, response_payload, sent_at)
      VALUES ($1, $2, $3, $4, $5)`,
     [
       params.signalEventId,

@@ -1,12 +1,12 @@
 -- ─── Migration 001: Initial schema ────────────────────────────────────────────
 -- Run with: psql $DATABASE_URL -f migrations/001_init.sql
+-- All tables prefixed with "screener_" to avoid conflicts with other apps
+-- sharing the same Postgres instance.
 
 BEGIN;
 
--- ─── scanner_configs ──────────────────────────────────────────────────────────
--- Stores configuration for each active scanner (symbol + timeframe + EMA params).
--- Designed for multi-pair / multi-timeframe expansion: one row per scanner.
-CREATE TABLE IF NOT EXISTS scanner_configs (
+-- ─── screener_configs ─────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS screener_configs (
   id          SERIAL PRIMARY KEY,
   symbol      VARCHAR(20)  NOT NULL,
   timeframe   VARCHAR(10)  NOT NULL,
@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS scanner_configs (
   UNIQUE (symbol, timeframe)
 );
 
--- ─── signal_events ────────────────────────────────────────────────────────────
--- One row per detected cross event. event_key is used for dedup.
-CREATE TABLE IF NOT EXISTS signal_events (
+-- ─── screener_signals ─────────────────────────────────────────────────────────
+-- One row per detected EMA cross event. event_key used for dedup.
+CREATE TABLE IF NOT EXISTS screener_signals (
   id                BIGSERIAL PRIMARY KEY,
   symbol            VARCHAR(20)     NOT NULL,
   timeframe         VARCHAR(10)     NOT NULL,
@@ -34,18 +34,17 @@ CREATE TABLE IF NOT EXISTS signal_events (
   created_at        TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_signal_events_symbol_tf
-  ON signal_events (symbol, timeframe, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_screener_signals_symbol_tf
+  ON screener_signals (symbol, timeframe, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_signal_events_created_at
-  ON signal_events (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_screener_signals_created_at
+  ON screener_signals (created_at DESC);
 
--- ─── telegram_deliveries ──────────────────────────────────────────────────────
--- Tracks every Telegram send attempt for a signal event.
--- Supports multi-user expansion: one delivery row per (signal_event, chat_id).
-CREATE TABLE IF NOT EXISTS telegram_deliveries (
+-- ─── screener_telegram_deliveries ─────────────────────────────────────────────
+-- Tracks every Telegram send attempt per signal. Supports multi-user.
+CREATE TABLE IF NOT EXISTS screener_telegram_deliveries (
   id                BIGSERIAL PRIMARY KEY,
-  signal_event_id   BIGINT          NOT NULL REFERENCES signal_events(id),
+  signal_id         BIGINT          NOT NULL REFERENCES screener_signals(id),
   chat_id           VARCHAR(50)     NOT NULL,
   status            VARCHAR(10)     NOT NULL,  -- sent | failed
   response_payload  JSONB,
@@ -53,12 +52,7 @@ CREATE TABLE IF NOT EXISTS telegram_deliveries (
   created_at        TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_telegram_deliveries_signal
-  ON telegram_deliveries (signal_event_id);
-
--- ─── Seed default scanner config ─────────────────────────────────────────────
-INSERT INTO scanner_configs (symbol, timeframe, ema_fast, ema_slow, enabled)
-VALUES ('BTCUSDT', '1m', 9, 21, TRUE)
-ON CONFLICT (symbol, timeframe) DO NOTHING;
+CREATE INDEX IF NOT EXISTS idx_screener_tg_deliveries_signal
+  ON screener_telegram_deliveries (signal_id);
 
 COMMIT;
