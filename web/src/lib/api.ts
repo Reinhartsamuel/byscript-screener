@@ -167,6 +167,32 @@ export async function getLiveScreeners(): Promise<import('@/lib/mock').MockScree
   });
 }
 
+// ─── Candle Data ──────────────────────────────────────────────────────────────
+
+export interface CandleBar {
+  openTime:  number;
+  closeTime: number;
+  open:      number;
+  high:      number;
+  low:       number;
+  close:     number;
+  volume:    number;
+}
+
+export async function getCandles(
+  symbol:    string,
+  timeframe: string,
+  limit      = 300,
+): Promise<CandleBar[]> {
+  const res = await fetch(
+    `/api/backend/candles/${symbol}/${timeframe}?limit=${limit}`,
+    { cache: 'no-store' },
+  );
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  const json = await res.json() as { candles: CandleBar[] };
+  return json.candles;
+}
+
 export async function getBackendHealth(): Promise<{ status: string; ts: string }> {
   const res = await fetch('/api/backend/health', { cache: 'no-store' });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);

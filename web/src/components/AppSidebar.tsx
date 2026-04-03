@@ -17,6 +17,15 @@ const NAV_ITEMS = [
     ),
   },
   {
+    label: 'Chart',
+    href:  '/app/chart',
+    icon: (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <rect x="2" y="7" width="4" height="10" rx="0.5" /><rect x="10" y="3" width="4" height="14" rx="0.5" /><rect x="18" y="10" width="4" height="7" rx="0.5" />
+      </svg>
+    ),
+  },
+  {
     label: 'Settings',
     href:  '/app/settings',
     icon: (
