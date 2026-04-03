@@ -25,10 +25,16 @@ ALTER TABLE screener_configs
 ALTER TABLE screener_configs
   DROP CONSTRAINT IF EXISTS screener_configs_symbol_timeframe_key;
 
--- New per-user unique constraint
-ALTER TABLE screener_configs
-  ADD CONSTRAINT IF NOT EXISTS screener_configs_user_symbol_tf_ema
-  UNIQUE (user_id, symbol, timeframe, ema_fast, ema_slow);
+-- New per-user unique constraint (IF NOT EXISTS not supported for ADD CONSTRAINT)
+DO $$ BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'screener_configs_user_symbol_tf_ema'
+  ) THEN
+    ALTER TABLE screener_configs
+      ADD CONSTRAINT screener_configs_user_symbol_tf_ema
+      UNIQUE (user_id, symbol, timeframe, ema_fast, ema_slow);
+  END IF;
+END $$;
 
 -- ─── screener_telegram_users ──────────────────────────────────────────────────
 -- Persisted Telegram connections per user (replaces in-memory Map in telegramConnect.ts)
