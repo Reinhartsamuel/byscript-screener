@@ -11,6 +11,7 @@ import { closePool, query } from './persistence/db';
 import { closeRedis, getRedis } from './persistence/redis';
 import { logger } from './utils/logger';
 import { initPool, startAll, stopAll } from './worker/scannerPool';
+import { runBackfillJob } from './jobs/backfillJob';
 
 async function main(): Promise<void> {
   // ── Historical replay mode ──────────────────────────────────────────────────
@@ -184,6 +185,14 @@ async function runLive(): Promise<void> {
 
   // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
   await multiFeed.start();
+
+  // ── Step 3: Background historical backfill (non-blocking) ────────────────────
+  // Runs after WebSocket is live so healthcheck passes immediately.
+  // Idempotent — skips symbols already covered by 90 days of candle data.
+  const backfillSymbols = [...new Set(pairs.map((p) => p.symbol))];
+  runBackfillJob(backfillSymbols).catch((err: unknown) => {
+    logger.warn('[Main] Background backfill failed:', err instanceof Error ? err.message : err);
+  });
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────
   const shutdown = async (signal: string): Promise<void> => {
