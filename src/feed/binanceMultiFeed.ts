@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Candle, BinanceKlineRow } from './types';
 import { ScanPair } from '../config/scanPairs';
 import { appStatus } from '../server/app';
+import { insertCandle1m } from '../persistence/repositories/candleRepo';
 import { logger } from '../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -152,7 +153,14 @@ export class BinanceMultiFeed {
 
     const closed = data.slice(0, -1); // exclude the still-open last candle
     for (const row of closed) {
-      await handler(rowToCandle(row, pair.symbol, pair.timeframe));
+      const candle = rowToCandle(row, pair.symbol, pair.timeframe);
+      // Persist 1m candles to TimescaleDB (non-fatal)
+      if (pair.timeframe === '1m') {
+        insertCandle1m(candle).catch((err: unknown) => {
+          logger.warn('[BinanceMultiFeed] Failed to persist bootstrap candle:', err);
+        });
+      }
+      await handler(candle);
     }
     logger.info(
       `[BinanceMultiFeed] Bootstrap done ${pair.symbol} ${pair.timeframe} — ${closed.length} candles`,
@@ -208,6 +216,13 @@ export class BinanceMultiFeed {
         volume:    parseFloat(msg.data.k.v),
         isClosed:  true,
       };
+
+      // Persist every live 1m candle to TimescaleDB (non-fatal, fire-and-forget)
+      if (msg.data.k.i === '1m') {
+        insertCandle1m(candle).catch((err: unknown) => {
+          logger.warn('[BinanceMultiFeed] Failed to persist live candle:', err);
+        });
+      }
 
       handler(candle).catch((err: unknown) => {
         logger.error(`[BinanceMultiFeed] Handler error for ${streamName}:`, err);

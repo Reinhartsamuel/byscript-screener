@@ -1,0 +1,224 @@
+/**
+ * candleRepo — persistence layer for OHLCV candle data.
+ *
+ * Storage layout (TimescaleDB):
+ *   candles_1m      — raw 1m hypertable, written by BinanceMultiFeed on every close
+ *   candles_5m  }
+ *   candles_15m }   — continuous aggregates, auto-refreshed by TimescaleDB workers
+ *   candles_30m }
+ *   candles_1h  }
+ *   candles_4h  }
+ *   candles_1d  }
+ *   candles_1w  }
+ *
+ * All public functions are no-ops when Postgres is disabled.
+ */
+
+import { query, isPostgresEnabled } from '../db';
+import { Candle } from '../../feed/types';
+import { logger } from '../../utils/logger';
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface CandleRow {
+  symbol:     string;
+  open_time:  Date;
+  close_time: Date;
+  open:       string;   // NUMERIC comes back as string from pg
+  high:       string;
+  low:        string;
+  close:      string;
+  volume:     string;
+}
+
+/** Map timeframe string to the correct table / view name. */
+export const TIMEFRAME_TABLE: Record<string, string> = {
+  '1m':  'candles_1m',
+  '5m':  'candles_5m',
+  '15m': 'candles_15m',
+  '30m': 'candles_30m',
+  '1h':  'candles_1h',
+  '4h':  'candles_4h',
+  '1d':  'candles_1d',
+  '1w':  'candles_1w',
+};
+
+// ─── Write ────────────────────────────────────────────────────────────────────
+
+/**
+ * Upsert a single closed 1m candle.
+ * ON CONFLICT updates high/low/close/volume to handle reconnect re-bootstraps
+ * where the same candle may arrive twice.
+ */
+export async function insertCandle1m(candle: Candle): Promise<void> {
+  if (!isPostgresEnabled()) return;
+
+  const openTime  = new Date(candle.openTime);
+  const closeTime = new Date(candle.closeTime);
+
+  await query(
+    `INSERT INTO candles_1m
+       (symbol, open_time, close_time, open, high, low, close, volume)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (symbol, open_time) DO UPDATE SET
+       high       = GREATEST(candles_1m.high,  EXCLUDED.high),
+       low        = LEAST(candles_1m.low,       EXCLUDED.low),
+       close      = EXCLUDED.close,
+       volume     = EXCLUDED.volume,
+       close_time = EXCLUDED.close_time`,
+    [
+      candle.symbol,
+      openTime,
+      closeTime,
+      candle.open,
+      candle.high,
+      candle.low,
+      candle.close,
+      candle.volume,
+    ],
+  );
+}
+
+/**
+ * Bulk upsert candles — used by backfill script for high-throughput ingestion.
+ * Inserts up to `candles.length` rows in a single query using unnest().
+ */
+export async function bulkInsertCandles1m(candles: Candle[]): Promise<void> {
+  if (!isPostgresEnabled() || candles.length === 0) return;
+
+  const symbols    = candles.map((c) => c.symbol);
+  const openTimes  = candles.map((c) => new Date(c.openTime));
+  const closeTimes = candles.map((c) => new Date(c.closeTime));
+  const opens      = candles.map((c) => c.open);
+  const highs      = candles.map((c) => c.high);
+  const lows       = candles.map((c) => c.low);
+  const closes     = candles.map((c) => c.close);
+  const volumes    = candles.map((c) => c.volume);
+
+  await query(
+    `INSERT INTO candles_1m
+       (symbol, open_time, close_time, open, high, low, close, volume)
+     SELECT * FROM unnest(
+       $1::varchar[],
+       $2::timestamptz[],
+       $3::timestamptz[],
+       $4::numeric[],
+       $5::numeric[],
+       $6::numeric[],
+       $7::numeric[],
+       $8::numeric[]
+     )
+     ON CONFLICT (symbol, open_time) DO UPDATE SET
+       high       = GREATEST(candles_1m.high,  EXCLUDED.high),
+       low        = LEAST(candles_1m.low,       EXCLUDED.low),
+       close      = EXCLUDED.close,
+       volume     = EXCLUDED.volume,
+       close_time = EXCLUDED.close_time`,
+    [symbols, openTimes, closeTimes, opens, highs, lows, closes, volumes],
+  );
+}
+
+// ─── Read ─────────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch the last `limit` closed candles for a symbol + timeframe.
+ * Returns rows ordered oldest → newest (ready for EMA calculation).
+ * Maps timeframe to the correct table/view automatically.
+ */
+export async function fetchCandles(
+  symbol:    string,
+  timeframe: string,
+  limit:     number,
+  before?:   Date,
+): Promise<CandleRow[]> {
+  if (!isPostgresEnabled()) return [];
+
+  const table = TIMEFRAME_TABLE[timeframe];
+  if (!table) {
+    logger.warn(`[CandleRepo] Unknown timeframe: ${timeframe}`);
+    return [];
+  }
+
+  const rows = before
+    ? await query<CandleRow>(
+        `SELECT * FROM ${table}
+         WHERE symbol = $1 AND open_time < $2
+         ORDER BY open_time DESC
+         LIMIT $3`,
+        [symbol, before, limit],
+      )
+    : await query<CandleRow>(
+        `SELECT * FROM ${table}
+         WHERE symbol = $1
+         ORDER BY open_time DESC
+         LIMIT $2`,
+        [symbol, limit],
+      );
+
+  // Reverse to get oldest → newest order (needed for EMA seed)
+  return rows.reverse();
+}
+
+/**
+ * Fetch close prices only — lightweight version for EMA seeding.
+ * Returns oldest → newest.
+ */
+export async function fetchCloses(
+  symbol:    string,
+  timeframe: string,
+  limit:     number,
+): Promise<number[]> {
+  if (!isPostgresEnabled()) return [];
+
+  const table = TIMEFRAME_TABLE[timeframe];
+  if (!table) return [];
+
+  const rows = await query<{ close: string }>(
+    `SELECT close FROM ${table}
+     WHERE symbol = $1
+     ORDER BY open_time DESC
+     LIMIT $2`,
+    [symbol, limit],
+  );
+
+  return rows.map((r) => parseFloat(r.close)).reverse();
+}
+
+/**
+ * Get the most recent closed candle for a symbol + timeframe.
+ * Returns null if no candles exist yet.
+ */
+export async function getLatestCandle(
+  symbol:    string,
+  timeframe: string,
+): Promise<CandleRow | null> {
+  if (!isPostgresEnabled()) return null;
+
+  const table = TIMEFRAME_TABLE[timeframe];
+  if (!table) return null;
+
+  const rows = await query<CandleRow>(
+    `SELECT * FROM ${table}
+     WHERE symbol = $1
+     ORDER BY open_time DESC
+     LIMIT 1`,
+    [symbol],
+  );
+
+  return rows[0] ?? null;
+}
+
+/**
+ * Count of stored 1m candles per symbol — used for health checks / status.
+ */
+export async function getCandleCounts(): Promise<Record<string, number>> {
+  if (!isPostgresEnabled()) return {};
+
+  const rows = await query<{ symbol: string; count: string }>(
+    `SELECT symbol, COUNT(*) AS count
+     FROM candles_1m
+     GROUP BY symbol`,
+  );
+
+  return Object.fromEntries(rows.map((r) => [r.symbol, parseInt(r.count, 10)]));
+}
