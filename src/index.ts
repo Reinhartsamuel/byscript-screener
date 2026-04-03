@@ -10,6 +10,7 @@ import { startPolling, stopPolling } from './dispatcher/telegramConnect';
 import { closePool, query } from './persistence/db';
 import { closeRedis, getRedis } from './persistence/redis';
 import { logger } from './utils/logger';
+import { initPool, startAll, stopAll } from './worker/scannerPool';
 
 async function main(): Promise<void> {
   // ── Historical replay mode ──────────────────────────────────────────────────
@@ -168,27 +169,16 @@ async function runLive(): Promise<void> {
         tlsSkipVerify: config.kraken.tlsSkipVerify,
       });
 
-  // ── Create one Scanner per pair, each backed by a routed feed ───────────────
-  const scanners = pairs.map((pair) => {
-    const feedFactory: FeedFactory = (onCandleClosed) =>
-      multiFeed.getRoutedFeed(pair, onCandleClosed);
+  // ── Create scanner pool (merges config file + DB screener_configs) ──────────
+  const makeFeedFactory = (pair: (typeof pairs)[0]): FeedFactory =>
+    (onCandleClosed) => multiFeed.getRoutedFeed(pair, onCandleClosed);
 
-    return new Scanner(
-      {
-        symbol:    pair.symbol,
-        timeframe: pair.timeframe,
-        emaFast:   pair.emaFast,
-        emaSlow:   pair.emaSlow,
-      },
-      feedFactory,
-    );
-  });
+  await initPool(pairs, multiFeed, makeFeedFactory);
 
   // ── Step 1: Start all scanners (registers callbacks, Redis restore) ──────────
   // Must complete before multiFeed.start() so the callback registry is fully
   // populated before bootstrap candles are dispatched.
-  await Promise.all(scanners.map((s) => s.start()));
-  logger.info(`[Main] All ${scanners.length} scanner callbacks registered`);
+  await startAll();
 
   // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
   await multiFeed.start();
@@ -197,7 +187,7 @@ async function runLive(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info(`[Main] Received ${signal}, shutting down...`);
     stopPolling();
-    scanners.forEach((s) => s.stop());
+    stopAll();
     multiFeed.stop();
     await closePool();
     await closeRedis();

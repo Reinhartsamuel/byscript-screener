@@ -43,6 +43,9 @@ const botToken = optional('TELEGRAM_BOT_TOKEN', '');
 const chatId   = optional('TELEGRAM_CHAT_ID', '');
 
 export const config = {
+  auth: {
+    jwtSecret: optional('JWT_SECRET', ''),
+  },
   database: {
     url: postgresDisabled ? '' : required('DATABASE_URL'),
   },

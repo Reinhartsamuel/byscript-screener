@@ -2,13 +2,10 @@ import axios from 'axios';
 import { randomUUID } from 'crypto';
 import { config } from '../config/env';
 import { logger } from '../utils/logger';
+import * as telegramUserRepo from '../persistence/repositories/telegramUserRepo';
+import { isPostgresEnabled } from '../persistence/db';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface PendingConnection {
-  userId: string;
-  createdAt: Date;
-}
 
 export interface VerifiedConnection {
   chatId:      string;
@@ -31,43 +28,53 @@ interface TelegramUpdatesResponse {
   result: TelegramUpdate[];
 }
 
-// ─── In-memory stores ─────────────────────────────────────────────────────────
-
-/** token → pending verification */
-const pendingConnections = new Map<string, PendingConnection>();
-
-/** userId → verified connection */
-const verifiedConnections = new Map<string, VerifiedConnection>();
-
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-export function getConnection(userId: string): VerifiedConnection | undefined {
-  return verifiedConnections.get(userId);
+/** Get a user's verified Telegram connection. Returns undefined if not connected. */
+export async function getConnection(userId: number): Promise<VerifiedConnection | undefined> {
+  if (!isPostgresEnabled()) return undefined;
+  try {
+    const row = await telegramUserRepo.getByUserId(userId);
+    if (!row) return undefined;
+    return {
+      chatId:      row.chat_id,
+      firstName:   row.display_name ?? '',
+      username:    row.username ?? undefined,
+      connectedAt: row.created_at,
+    };
+  } catch (err) {
+    logger.warn('[TelegramConnect] getConnection DB error:', err);
+    return undefined;
+  }
 }
 
 /**
  * Generates a short random token, stores it as a pending connection for userId,
  * and returns the token. Any previous pending token for the same user is revoked.
  */
-export function createPendingConnection(userId: string): string {
-  // Revoke any previous pending token for this user
-  for (const [token, pending] of pendingConnections.entries()) {
-    if (pending.userId === userId) pendingConnections.delete(token);
-  }
-
+export async function createPendingConnection(userId: number): Promise<string> {
   // UUIDs contain hyphens which Telegram strips from /start params — remove them
   const token = randomUUID().replace(/-/g, '');
-  pendingConnections.set(token, { userId, createdAt: new Date() });
 
-  // Auto-expire after 10 minutes
-  setTimeout(() => pendingConnections.delete(token), 10 * 60 * 1000);
+  if (isPostgresEnabled()) {
+    try {
+      await telegramUserRepo.createPendingToken(token, userId);
+    } catch (err) {
+      logger.warn('[TelegramConnect] createPendingConnection DB error:', err);
+    }
+  }
 
   return token;
 }
 
-/** Remove a user's verified connection (disconnect). */
-export function removeConnection(userId: string): void {
-  verifiedConnections.delete(userId);
+/** Remove a user's verified Telegram connection (disconnect). */
+export async function removeConnection(userId: number): Promise<void> {
+  if (!isPostgresEnabled()) return;
+  try {
+    await telegramUserRepo.deleteByUserId(userId);
+  } catch (err) {
+    logger.warn('[TelegramConnect] removeConnection DB error:', err);
+  }
 }
 
 // ─── Direct send to a user's chat ─────────────────────────────────────────────
@@ -106,8 +113,8 @@ let pollingActive = false;
 
 /**
  * Starts a background loop that polls Telegram's getUpdates API.
- * When the bot receives a /start TOKEN message, looks up the token in
- * pendingConnections and promotes it to verifiedConnections.
+ * When the bot receives a /start TOKEN message, looks up the token in the DB
+ * and stores the verified connection.
  * Safe to call multiple times — only one loop runs at a time.
  */
 export function startPolling(): void {
@@ -175,22 +182,32 @@ async function handleUpdate(
   const token = text.split(' ')[1]?.trim();
   if (!token) return;
 
-  const pending = pendingConnections.get(token);
+  // Look up pending token in DB
+  let pending: { userId: number } | null = null;
+  if (isPostgresEnabled()) {
+    try {
+      pending = await telegramUserRepo.getPendingToken(token);
+    } catch (err) {
+      logger.warn('[TelegramConnect] DB error looking up token:', err);
+    }
+  }
+
   if (!pending) {
-    logger.info(`[TelegramConnect] Unknown /start token from chatId=${chatId} — ignoring`);
+    logger.info(`[TelegramConnect] Unknown or expired /start token from chatId=${chatId} — ignoring`);
     return;
   }
 
-  pendingConnections.delete(token);
-  verifiedConnections.set(pending.userId, {
-    chatId,
-    firstName:   from.first_name,
-    username:    from.username,
-    connectedAt: new Date(),
-  });
+  // Persist verified connection and remove pending token
+  try {
+    await telegramUserRepo.upsert(pending.userId, chatId, from.first_name, from.username ?? null);
+    await telegramUserRepo.deletePendingToken(token);
+  } catch (err) {
+    logger.error('[TelegramConnect] Failed to store verified connection:', err);
+    return;
+  }
 
   logger.info(
-    `[TelegramConnect] User ${pending.userId} connected — chatId=${chatId} name="${from.first_name}"`,
+    `[TelegramConnect] User id=${pending.userId} connected — chatId=${chatId} name="${from.first_name}"`,
   );
 
   // Send a confirmation message to the user's Telegram chat
