@@ -2,7 +2,6 @@
 
 import React from 'react';
 import { Sidebar } from './Sidebar';
-import { useAuth } from '@/lib/auth';
 import { useRouter } from 'next/navigation';
 
 const NAV_ITEMS = [
@@ -64,12 +63,11 @@ const NAV_ITEMS = [
 ];
 
 export function AdminSidebar() {
-  const { user, logout } = useAuth();
-  const router           = useRouter();
+  const router = useRouter();
 
   const handleLogout = () => {
-    logout();
-    router.push('/login');
+    localStorage.removeItem('admin_token');
+    router.push('/admin/login');
   };
 
   const footer = (
@@ -85,13 +83,11 @@ export function AdminSidebar() {
       </button>
       <div className="flex items-center gap-2 px-1">
         <div className="w-7 h-7 rounded-full bg-purple-600/30 border border-purple-500/30 flex items-center justify-center shrink-0">
-          <span className="text-xs font-semibold text-purple-400">
-            {user?.name?.charAt(0).toUpperCase()}
-          </span>
+          <span className="text-xs font-semibold text-purple-400">A</span>
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium text-[var(--text)] truncate">{user?.name}</p>
-          <p className="text-[10px] text-[var(--text-muted)] truncate">Administrator</p>
+          <p className="text-xs font-medium text-[var(--text)]">Admin</p>
+          <p className="text-[10px] text-[var(--text-muted)]">Administrator</p>
         </div>
         <button
           onClick={handleLogout}
