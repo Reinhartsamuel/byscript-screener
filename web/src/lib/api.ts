@@ -55,6 +55,43 @@ export async function getBackendStatus(): Promise<BackendStatus> {
   return res.json() as Promise<BackendStatus>;
 }
 
+/**
+ * Fetches live scanner state from the backend and maps it to MockScreener[].
+ * Signal key format: "signal:{symbol}:{timeframe}:{timestampMs}:{signalType}"
+ */
+export async function getLiveScreeners(): Promise<import('@/lib/mock').MockScreener[]> {
+  const status = await getBackendStatus();
+
+  return Object.values(status.scanners).map((scanner, index) => {
+    const ticker = scanner.symbol.replace('USDT', '');
+
+    let lastSignal: 'bullish_cross' | 'bearish_cross' | null = null;
+    let lastSignalAt: string | null = null;
+
+    if (scanner.lastSignalKey) {
+      // "signal:BTCUSDT:1m:1743619452000:bullish_cross"
+      const parts = scanner.lastSignalKey.split(':');
+      const tsMs  = parseInt(parts[3] ?? '0', 10);
+      const type  = parts[4];
+      if (type === 'bullish_cross' || type === 'bearish_cross') lastSignal = type;
+      if (tsMs) lastSignalAt = new Date(tsMs).toISOString();
+    }
+
+    return {
+      id:          index + 1,
+      name:        `${ticker} ${scanner.timeframe}`,
+      symbol:      scanner.symbol,
+      timeframe:   scanner.timeframe,
+      emaFast:     scanner.emaFast,
+      emaSlow:     scanner.emaSlow,
+      status:      scanner.wsConnected ? 'active' : 'paused',
+      lastSignal,
+      lastSignalAt,
+      owner:       'system',
+    };
+  });
+}
+
 export async function getBackendHealth(): Promise<{ status: string; ts: string }> {
   const res = await fetch('/api/backend/health', { cache: 'no-store' });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
