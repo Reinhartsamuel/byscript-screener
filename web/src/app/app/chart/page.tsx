@@ -15,6 +15,17 @@ const CandleChart = dynamic(
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
+const TIMEZONES = [
+  { label: 'UTC',      value: 'UTC' },
+  { label: 'UTC+7',    value: 'Asia/Bangkok' },
+  { label: 'UTC+8',    value: 'Asia/Singapore' },
+  { label: 'UTC+9',    value: 'Asia/Tokyo' },
+  { label: 'UTC+5:30', value: 'Asia/Kolkata' },
+  { label: 'UTC+1',    value: 'Europe/London' },
+  { label: 'UTC-5',    value: 'America/New_York' },
+  { label: 'UTC-8',    value: 'America/Los_Angeles' },
+];
+
 const SYMBOLS = [
   { label: 'BTC', value: 'BTCUSDT' },
   { label: 'ETH', value: 'ETHUSDT' },
@@ -53,8 +64,10 @@ export default function ChartPage() {
   const [signals,    setSignals]    = useState<SignalMarker[]>([]);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState<string | null>(null);
-  const [indicators, setIndicators] = useState<ActiveIndicators>([]);
-  const [panelOpen,  setPanelOpen]  = useState(false);
+  const [indicators,  setIndicators]  = useState<ActiveIndicators>([]);
+  const [panelOpen,   setPanelOpen]   = useState(false);
+  const [timezone,    setTimezone]    = useState('UTC');
+  const [fitTrigger,  setFitTrigger]  = useState(0);
 
   const indicatorWrapperRef = useRef<HTMLDivElement>(null);
 
@@ -161,6 +174,30 @@ export default function ChartPage() {
         </div>
 
         <div className="w-px h-5 bg-[var(--border)]" />
+
+        {/* Timezone selector */}
+        <select
+          value={timezone}
+          onChange={(e) => setTimezone(e.target.value)}
+          className="px-2 py-1.5 rounded text-xs font-medium bg-transparent border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] focus:outline-none focus:border-indigo-500 cursor-pointer"
+        >
+          {TIMEZONES.map((tz) => (
+            <option key={tz.value} value={tz.value} className="bg-[#0d0d14]">
+              {tz.label}
+            </option>
+          ))}
+        </select>
+
+        {/* Fit to screen button */}
+        <button
+          onClick={() => setFitTrigger((n) => n + 1)}
+          title="Fit all data to screen"
+          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 transition-colors border border-transparent"
+        >
+          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+          </svg>
+        </button>
 
         {/* Indicators button */}
         <div ref={indicatorWrapperRef} className="relative">
@@ -276,6 +313,8 @@ export default function ChartPage() {
             candles={candles}
             indicators={indicators}
             signals={signals}
+            timezone={timezone}
+            fitTrigger={fitTrigger}
           />
         )}
 

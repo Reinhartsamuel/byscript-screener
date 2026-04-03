@@ -11,24 +11,51 @@ export interface SignalMarker {
 }
 
 interface Props {
-  candles:    CandleBar[];
-  indicators: ActiveIndicators;
-  signals?:   SignalMarker[];
+  candles:     CandleBar[];
+  indicators:  ActiveIndicators;
+  signals?:    SignalMarker[];
+  timezone?:   string;   // IANA timezone, e.g. 'UTC', 'Asia/Bangkok'
+  fitTrigger?: number;   // increment to call fitContent() without recreating chart
 }
 
 type LWTime = import('lightweight-charts').Time;
+type IChartApi = import('lightweight-charts').IChartApi;
 
-export function CandleChart({ candles, indicators, signals = [] }: Props) {
+function makeTimeFormatter(timezone: string) {
+  return (time: import('lightweight-charts').BusinessDay | import('lightweight-charts').UTCTimestamp): string => {
+    if (typeof time !== 'number') return '';
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      month:    'short',
+      day:      'numeric',
+      hour:     '2-digit',
+      minute:   '2-digit',
+      hour12:   false,
+    }).format(new Date((time as number) * 1000));
+  };
+}
+
+export function CandleChart({
+  candles,
+  indicators,
+  signals    = [],
+  timezone   = 'UTC',
+  fitTrigger = 0,
+}: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
 
+  // Component-level refs so secondary effects can access chart instances
+  // without triggering a full recreation.
+  const chartRef    = useRef<IChartApi | undefined>(undefined);
+  const rsiChartRef = useRef<IChartApi | undefined>(undefined);
+
   const rsiActive = indicators.some((i) => i.type === 'rsi');
 
+  // ── Main effect: create / destroy chart on data change ─────────────────────
   useEffect(() => {
     if (!containerRef.current || candles.length === 0) return;
 
-    let chart:     import('lightweight-charts').IChartApi | undefined;
-    let rsiChart:  import('lightweight-charts').IChartApi | undefined;
     let roCleanup: (() => void) | undefined;
 
     void (async () => {
@@ -36,8 +63,7 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
 
       if (!containerRef.current) return;
 
-      // ── Main chart ────────────────────────────────────────────────────────
-      chart = createChart(containerRef.current, {
+      chartRef.current = createChart(containerRef.current, {
         layout: {
           background: { type: ColorType.Solid, color: '#0d0d14' },
           textColor:  '#94a3b8',
@@ -47,16 +73,19 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
           vertLines: { color: '#1a1a2e', style: LineStyle.Solid },
           horzLines: { color: '#1a1a2e', style: LineStyle.Solid },
         },
-        crosshair: { mode: CrosshairMode.Normal },
+        crosshair:  { mode: CrosshairMode.Normal },
         timeScale: {
           timeVisible:    true,
           secondsVisible: false,
           borderColor:    '#1e293b',
         },
         rightPriceScale: { borderColor: '#1e293b' },
+        localization: { timeFormatter: makeTimeFormatter(timezone) },
         width:  containerRef.current.clientWidth,
         height: containerRef.current.clientHeight,
       });
+
+      const chart = chartRef.current;
 
       // ── Candlestick series ────────────────────────────────────────────────
       const candleSeries = chart.addCandlestickSeries({
@@ -95,7 +124,7 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
         candleSeries.setMarkers(markers);
       }
 
-      // ── Overlay indicator loop ────────────────────────────────────────────
+      // ── Overlay indicators ────────────────────────────────────────────────
       const closes = candles.map((c) => c.close);
 
       const filterNull = <T,>(
@@ -107,31 +136,21 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
 
       for (const ind of indicators) {
         if (ind.type === 'ema') {
-          const vals   = calcEma(closes, ind.period);
-          const series = chart.addLineSeries({
-            color:                  ind.color,
-            lineWidth:              1,
-            priceLineVisible:       false,
-            lastValueVisible:       false,
-            crosshairMarkerVisible: false,
-          });
-          series.setData(
-            filterNull(vals, (v, i) => ({ time: times[i]!, value: v })),
-          );
+          const vals = calcEma(closes, ind.period);
+          chart.addLineSeries({
+            color: ind.color, lineWidth: 1,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          }).setData(filterNull(vals, (v, i) => ({ time: times[i]!, value: v })));
         }
 
         if (ind.type === 'volume') {
           const volSeries = chart.addHistogramSeries({
-            priceFormat:  { type: 'volume' },
-            priceScaleId: 'volume',
+            priceFormat: { type: 'volume' }, priceScaleId: 'volume',
           });
-          volSeries.priceScale().applyOptions({
-            scaleMargins: { top: 0.8, bottom: 0 },
-          });
+          volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
           volSeries.setData(
             candles.map((c, i) => ({
-              time:  times[i]!,
-              value: c.volume,
+              time: times[i]!, value: c.volume,
               color: c.close >= c.open ? '#22c55e44' : '#ef444444',
             })),
           );
@@ -139,18 +158,11 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
 
         if (ind.type === 'bb') {
           const { upper, middle, lower } = calcBB(closes, ind.period, ind.stdDev);
-          const commonOpts = {
-            lineWidth:              1 as const,
-            priceLineVisible:       false,
-            lastValueVisible:       false,
-            crosshairMarkerVisible: false,
-          };
-          const mkData = (vals: (number | null)[]) =>
-            filterNull(vals, (v, i) => ({ time: times[i]!, value: v }));
-
-          chart.addLineSeries({ ...commonOpts, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mkData(upper));
-          chart.addLineSeries({ ...commonOpts, color: '#ffffff22' }).setData(mkData(middle));
-          chart.addLineSeries({ ...commonOpts, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mkData(lower));
+          const base = { lineWidth: 1 as const, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+          const mk   = (vals: (number | null)[]) => filterNull(vals, (v, i) => ({ time: times[i]!, value: v }));
+          chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(upper));
+          chart.addLineSeries({ ...base, color: '#ffffff22' }).setData(mk(middle));
+          chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(lower));
         }
       }
 
@@ -162,57 +174,43 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
       );
 
       if (rsiInd && rsiContainerRef.current) {
-        rsiChart = createChart(rsiContainerRef.current, {
+        rsiChartRef.current = createChart(rsiContainerRef.current, {
           layout: {
             background: { type: ColorType.Solid, color: '#0d0d14' },
-            textColor:  '#94a3b8',
-            fontSize:   10,
+            textColor: '#94a3b8', fontSize: 10,
           },
           grid: {
             vertLines: { color: '#1a1a2e', style: LineStyle.Solid },
             horzLines: { color: '#1a1a2e', style: LineStyle.Solid },
           },
           crosshair: { mode: CrosshairMode.Normal },
-          timeScale: {
-            timeVisible:    true,
-            secondsVisible: false,
-            borderColor:    '#1e293b',
-            visible:        false,
-          },
-          rightPriceScale: {
-            borderColor:  '#1e293b',
-            scaleMargins: { top: 0.1, bottom: 0.1 },
-          },
+          timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#1e293b', visible: false },
+          rightPriceScale: { borderColor: '#1e293b', scaleMargins: { top: 0.1, bottom: 0.1 } },
+          localization: { timeFormatter: makeTimeFormatter(timezone) },
           width:  rsiContainerRef.current.clientWidth,
           height: rsiContainerRef.current.clientHeight,
         });
 
+        const rsiChart  = rsiChartRef.current;
         const rsiVals   = calcRsi(closes, rsiInd.period);
         const rsiSeries = rsiChart.addLineSeries({
-          color:                  '#a78bfa',
-          lineWidth:              1,
-          priceLineVisible:       false,
-          lastValueVisible:       true,
-          crosshairMarkerVisible: true,
+          color: '#a78bfa', lineWidth: 1,
+          priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
         });
-        rsiSeries.setData(
-          filterNull(rsiVals, (v, i) => ({ time: times[i]!, value: v })),
-        );
+        rsiSeries.setData(filterNull(rsiVals, (v, i) => ({ time: times[i]!, value: v })));
         rsiSeries.createPriceLine({ price: 70, color: '#ef444488', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
         rsiSeries.createPriceLine({ price: 30, color: '#22c55e88', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
-
         rsiChart.timeScale().fitContent();
 
-        // Bidirectional time-scale sync
         let syncing = false;
         chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range || !rsiChart) return;
+          if (syncing || !range) return;
           syncing = true;
           rsiChart.timeScale().setVisibleLogicalRange(range);
           syncing = false;
         });
         rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range || !chart) return;
+          if (syncing || !range) return;
           syncing = true;
           chart.timeScale().setVisibleLogicalRange(range);
           syncing = false;
@@ -223,14 +221,14 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
       const wrapper = containerRef.current?.parentElement;
       if (wrapper) {
         const ro = new ResizeObserver(() => {
-          if (containerRef.current && chart) {
-            chart.applyOptions({
+          if (containerRef.current) {
+            chartRef.current?.applyOptions({
               width:  containerRef.current.clientWidth,
               height: containerRef.current.clientHeight,
             });
           }
-          if (rsiContainerRef.current && rsiChart) {
-            rsiChart.applyOptions({
+          if (rsiContainerRef.current) {
+            rsiChartRef.current?.applyOptions({
               width:  rsiContainerRef.current.clientWidth,
               height: rsiContainerRef.current.clientHeight,
             });
@@ -242,22 +240,35 @@ export function CandleChart({ candles, indicators, signals = [] }: Props) {
     })();
 
     return () => {
-      chart?.remove();
-      rsiChart?.remove();
+      chartRef.current?.remove();
+      chartRef.current = undefined;
+      rsiChartRef.current?.remove();
+      rsiChartRef.current = undefined;
       roCleanup?.();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candles, indicators, signals]);
 
+  // ── Timezone: apply without recreating chart ────────────────────────────────
+  useEffect(() => {
+    const fmt = { timeFormatter: makeTimeFormatter(timezone) };
+    chartRef.current?.applyOptions({ localization: fmt });
+    rsiChartRef.current?.applyOptions({ localization: fmt });
+  }, [timezone]);
+
+  // ── Fit trigger: reset view without recreating chart ───────────────────────
+  useEffect(() => {
+    if (fitTrigger > 0) {
+      chartRef.current?.timeScale().fitContent();
+      rsiChartRef.current?.timeScale().fitContent();
+    }
+  }, [fitTrigger]);
+
   return (
     <div className="w-full h-full flex flex-col">
       <div ref={containerRef} style={{ flex: rsiActive ? '1 1 75%' : '1 1 100%' }} />
       {rsiActive && (
-        <div
-          ref={rsiContainerRef}
-          style={{ flex: '0 0 25%' }}
-          className="border-t border-[#1a1a2e]"
-        />
+        <div ref={rsiContainerRef} style={{ flex: '0 0 25%' }} className="border-t border-[#1a1a2e]" />
       )}
     </div>
   );
