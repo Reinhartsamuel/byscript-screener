@@ -80,7 +80,7 @@ export const config = {
   },
   app: {
     timezone:           optional('APP_TIMEZONE', 'Asia/Jakarta'),
-    port:               optionalInt('BACKEND_PORT', 3000),
+    port:               optionalInt('PORT', 3000),
     logLevel:           optional('LOG_LEVEL', 'info'),
     // 'kraken' (default) | 'binance'
     marketDataProvider: optional('MARKET_DATA_PROVIDER', 'kraken'),
