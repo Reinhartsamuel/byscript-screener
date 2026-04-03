@@ -179,6 +179,29 @@ export interface CandleBar {
   volume:    number;
 }
 
+// ─── Admin API ────────────────────────────────────────────────────────────────
+
+export interface AdminScreener {
+  id:         number;
+  userId:     number;
+  name:       string | null;
+  symbol:     string;
+  timeframe:  string;
+  emaFast:    number;
+  emaSlow:    number;
+  enabled:    boolean;
+  createdAt:  string;
+  updatedAt:  string;
+  ownerName:  string | null;
+  ownerEmail: string | null;
+}
+
+export async function getAdminScreeners(): Promise<AdminScreener[]> {
+  const res = await fetch('/api/backend/admin-api/screeners', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<AdminScreener[]>;
+}
+
 export interface CandleInventoryRow {
   timeframe: string;
   table:     string;

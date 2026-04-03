@@ -96,6 +96,26 @@ export async function listAllEnabled(): Promise<ScreenerConfigRow[]> {
   );
 }
 
+export interface ScreenerConfigWithUser extends ScreenerConfigRow {
+  display_name: string | null;
+  email: string | null;
+}
+
+/**
+ * Fetch ALL screener configs across all users, joined with user info.
+ * Used by admin panel only.
+ */
+export async function listAllWithUsers(): Promise<ScreenerConfigWithUser[]> {
+  if (!isPostgresEnabled()) return [];
+  return query<ScreenerConfigWithUser>(
+    `SELECT sc.*, u.display_name, u.email
+     FROM screener_configs sc
+     LEFT JOIN screener_users u ON u.id = sc.user_id
+     WHERE sc.user_id IS NOT NULL
+     ORDER BY sc.symbol, sc.timeframe, sc.created_at`,
+  );
+}
+
 /**
  * Find all users subscribed to a specific scanner combo.
  * Used by alertDispatcher to fan-out signals to the right users.
