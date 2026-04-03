@@ -61,6 +61,9 @@ const BOOTSTRAP_GAP_MS   = 200;  // delay between batches
  * Registry key: lowercase symbol (e.g. "btcusdt")
  * WS streams:   one @kline_1m per unique symbol (3 streams instead of 13)
  */
+const HEARTBEAT_INTERVAL_MS = 30_000;  // send ping every 30s
+const HEARTBEAT_TIMEOUT_MS  = 10_000;  // expect pong within 10s
+
 export class BinanceMultiFeed {
   private readonly pairs:    ScanPair[];
   private readonly opts:     MultiFeedOptions;
@@ -71,6 +74,11 @@ export class BinanceMultiFeed {
   private ws:               WebSocket | null = null;
   private destroyed         = false;
   private reconnectDelay    = RECONNECT_BASE_MS;
+
+  // ── Heartbeat ──────────────────────────────────────────────────────────────
+  private heartbeatTimer:  ReturnType<typeof setInterval> | null = null;
+  private pongTimer:       ReturnType<typeof setTimeout>  | null = null;
+  private pongReceived     = false;
 
   constructor(pairs: ScanPair[], opts: MultiFeedOptions) {
     this.pairs = pairs;
@@ -119,9 +127,32 @@ export class BinanceMultiFeed {
 
   stop(): void {
     this.destroyed = true;
+    this.stopHeartbeat();
     this.ws?.terminate();
     this.ws = null;
     appStatus.wsConnected = false;
+  }
+
+  // ─── Heartbeat ──────────────────────────────────────────────────────────────
+
+  private startHeartbeat(ws: WebSocket): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      this.pongReceived = false;
+      ws.ping();
+      this.pongTimer = setTimeout(() => {
+        if (!this.pongReceived) {
+          logger.warn('[BinanceMultiFeed] Pong timeout — forcing reconnect');
+          ws.terminate();
+        }
+      }, HEARTBEAT_TIMEOUT_MS);
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
+    if (this.pongTimer)      { clearTimeout(this.pongTimer);       this.pongTimer      = null; }
   }
 
   // ─── Bootstrap ──────────────────────────────────────────────────────────────
@@ -189,6 +220,12 @@ export class BinanceMultiFeed {
       logger.info('[BinanceMultiFeed] Combined stream connected');
       appStatus.wsConnected = true;
       this.reconnectDelay = RECONNECT_BASE_MS;
+      this.startHeartbeat(ws);
+    });
+
+    ws.on('pong', () => {
+      this.pongReceived = true;
+      if (this.pongTimer) { clearTimeout(this.pongTimer); this.pongTimer = null; }
     });
 
     ws.on('message', (raw: Buffer) => {
@@ -237,6 +274,7 @@ export class BinanceMultiFeed {
 
     ws.on('close', (code: number) => {
       appStatus.wsConnected = false;
+      this.stopHeartbeat();
       if (this.destroyed) return;
       logger.warn(
         `[BinanceMultiFeed] WebSocket closed (code=${code}), reconnecting in ${this.reconnectDelay}ms`,
