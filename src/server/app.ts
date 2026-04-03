@@ -13,6 +13,7 @@ import {
 import { verifyJWT } from './middleware/auth';
 import { authRouter } from './routes/authRoutes';
 import { screenerRouter } from './routes/screenerRoutes';
+import { candleRouter } from './routes/candleRoutes';
 
 // ─── AppStatus ────────────────────────────────────────────────────────────────
 
@@ -73,6 +74,9 @@ export function createApp(): express.Application {
 
   // ── Screener CRUD routes (JWT required) ───────────────────────────────────
   app.use('/screeners', verifyJWT, screenerRouter);
+
+  // ── Candle data (public — market data, no auth required) ──────────────────
+  app.use('/candles', candleRouter);
 
   // ── Health ────────────────────────────────────────────────────────────────
   app.get('/health', (_req: Request, res: Response) => {
