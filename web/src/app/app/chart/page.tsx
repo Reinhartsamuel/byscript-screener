@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { getCandles, getBackendStatus, type CandleBar } from '@/lib/api';
+import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
 import type { SignalMarker } from '@/components/CandleChart';
+import { IndicatorPanel } from '@/components/IndicatorPanel';
 
 // Lazy-load chart — browser-only (no SSR)
 const CandleChart = dynamic(
@@ -26,9 +28,6 @@ const CANDLE_LIMIT: Record<string, number> = {
   '1h': 200, '4h': 200, '1d': 365, '1w': 104,
 };
 
-const EMA_FAST = 9;
-const EMA_SLOW = 21;
-
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatPrice(price: number): string {
@@ -48,14 +47,33 @@ function ChartSkeleton() {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ChartPage() {
-  const [symbol,    setSymbol]    = useState('BTCUSDT');
-  const [timeframe, setTimeframe] = useState('1h');
-  const [candles,   setCandles]   = useState<CandleBar[]>([]);
-  const [signals,   setSignals]   = useState<SignalMarker[]>([]);
-  const [loading,   setLoading]   = useState(true);
-  const [error,     setError]     = useState<string | null>(null);
+  const [symbol,     setSymbol]     = useState('BTCUSDT');
+  const [timeframe,  setTimeframe]  = useState('1h');
+  const [candles,    setCandles]    = useState<CandleBar[]>([]);
+  const [signals,    setSignals]    = useState<SignalMarker[]>([]);
+  const [loading,    setLoading]    = useState(true);
+  const [error,      setError]      = useState<string | null>(null);
+  const [indicators, setIndicators] = useState<ActiveIndicators>([]);
+  const [panelOpen,  setPanelOpen]  = useState(false);
+
+  const indicatorWrapperRef = useRef<HTMLDivElement>(null);
 
   const lastCandle = candles[candles.length - 1];
+  const ticker     = symbol.replace('USDT', '');
+  const lastPrice  = lastCandle?.close ?? 0;
+  const priceUp    = lastCandle ? lastCandle.close >= lastCandle.open : true;
+
+  // Close indicator panel on outside click
+  useEffect(() => {
+    if (!panelOpen) return;
+    function handler(e: MouseEvent) {
+      if (!indicatorWrapperRef.current?.contains(e.target as Node)) {
+        setPanelOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [panelOpen]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,8 +85,7 @@ export default function ChartPage() {
       ]);
       setCandles(bars);
 
-      // Extract signal markers from scanner status for this symbol+timeframe
-      const key = `${symbol}:${timeframe}`;
+      const key     = `${symbol}:${timeframe}`;
       const scanner = status?.scanners[key];
       const markers: SignalMarker[] = [];
       if (scanner?.lastSignalKey) {
@@ -89,16 +106,23 @@ export default function ChartPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  // Compute current EMA values from last candle's position
-  const ticker   = symbol.replace('USDT', '');
-  const lastPrice = lastCandle?.close ?? 0;
-  const priceUp   = lastCandle ? lastCandle.close >= lastCandle.open : true;
+  // ── Dynamic legend entries ─────────────────────────────────────────────────
+  const emaEntries = indicators.filter(
+    (i): i is Extract<IndicatorConfig, { type: 'ema' }> => i.type === 'ema',
+  );
+  const hasVolume = indicators.some((i) => i.type === 'volume');
+  const rsiEntry  = indicators.find(
+    (i): i is Extract<IndicatorConfig, { type: 'rsi' }> => i.type === 'rsi',
+  );
+  const bbEntry   = indicators.find(
+    (i): i is Extract<IndicatorConfig, { type: 'bb' }> => i.type === 'bb',
+  );
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg)] text-[var(--text)]">
 
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-4 px-4 py-3 border-b border-[var(--border)] shrink-0">
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] shrink-0 flex-wrap">
 
         {/* Symbol picker */}
         <div className="flex gap-1">
@@ -138,6 +162,36 @@ export default function ChartPage() {
 
         <div className="w-px h-5 bg-[var(--border)]" />
 
+        {/* Indicators button */}
+        <div ref={indicatorWrapperRef} className="relative">
+          <button
+            onClick={() => setPanelOpen((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              panelOpen || indicators.length > 0
+                ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/40'
+                : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 border border-transparent'
+            }`}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" />
+              <line x1="6" y1="20" x2="6" y2="14" />
+            </svg>
+            Indicators
+            {indicators.length > 0 && (
+              <span className="ml-0.5 px-1 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] leading-none">
+                {indicators.length}
+              </span>
+            )}
+          </button>
+
+          {panelOpen && (
+            <IndicatorPanel
+              indicators={indicators}
+              onChange={setIndicators}
+            />
+          )}
+        </div>
+
         {/* Live price */}
         {lastCandle && (
           <div className="flex items-baseline gap-2">
@@ -148,16 +202,32 @@ export default function ChartPage() {
           </div>
         )}
 
-        {/* EMA legend */}
-        <div className="flex items-center gap-3 ml-auto text-xs text-[var(--text-muted)]">
-          <span className="flex items-center gap-1.5">
-            <span className="w-4 h-0.5 bg-indigo-400 inline-block rounded" />
-            EMA {EMA_FAST}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-4 h-0.5 bg-amber-400 inline-block rounded" />
-            EMA {EMA_SLOW}
-          </span>
+        {/* Dynamic legend */}
+        <div className="flex items-center gap-3 ml-auto text-xs text-[var(--text-muted)] flex-wrap">
+          {emaEntries.map((e) => (
+            <span key={e.id} className="flex items-center gap-1.5">
+              <span className="w-4 h-0.5 inline-block rounded" style={{ background: e.color }} />
+              EMA {e.period}
+            </span>
+          ))}
+          {hasVolume && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-3 h-3 bg-slate-500/60 inline-block rounded-sm" />
+              Vol
+            </span>
+          )}
+          {rsiEntry && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-4 h-0.5 bg-purple-400 inline-block rounded" />
+              RSI {rsiEntry.period}
+            </span>
+          )}
+          {bbEntry && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-4 h-0.5 bg-amber-400/60 inline-block rounded" />
+              BB({bbEntry.period},{bbEntry.stdDev})
+            </span>
+          )}
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-green-400 inline-block" />
             Bull cross
@@ -168,7 +238,7 @@ export default function ChartPage() {
           </span>
           <button
             onClick={() => void load()}
-            className="ml-2 p-1.5 rounded hover:bg-white/5 transition-colors"
+            className="ml-1 p-1.5 rounded hover:bg-white/5 transition-colors"
             title="Refresh"
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -204,8 +274,7 @@ export default function ChartPage() {
         {!error && candles.length > 0 && (
           <CandleChart
             candles={candles}
-            emaFast={EMA_FAST}
-            emaSlow={EMA_SLOW}
+            indicators={indicators}
             signals={signals}
           />
         )}
