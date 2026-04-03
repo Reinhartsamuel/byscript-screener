@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "migrate": "ts-node --transpile-only scripts/migrate.ts",
+    "backfill": "ts-node --transpile-only scripts/backfill.ts",
     "replay": "HISTORICAL_REPLAY=true NODE_OPTIONS=--use-system-ca ts-node --transpile-only src/index.ts",
     "lint": "tsc --noEmit"
   },
