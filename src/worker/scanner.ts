@@ -12,6 +12,18 @@ import { dispatchAlert } from '../dispatcher/alertDispatcher';
 import { appStatus } from '../server/app';
 import { logger } from '../utils/logger';
 
+/** Convert a timeframe string (e.g. "1m", "4h") to milliseconds. */
+function timeframeMs(tf: string): number {
+  const unit = tf.slice(-1);
+  const val  = parseInt(tf.slice(0, -1), 10);
+  switch (unit) {
+    case 'm': return val * 60_000;
+    case 'h': return val * 3_600_000;
+    case 'd': return val * 86_400_000;
+    default:  return 60_000;
+  }
+}
+
 export interface ScannerConfig {
   symbol: string;
   timeframe: string;
@@ -60,6 +72,11 @@ export class Scanner {
   // Bootstrap buffer — accumulates close prices until we have enough for initial EMA
   private bootstrapBuffer: number[] = [];
   private isReady = false;
+
+  // True while replaying historical bootstrap candles from BinanceFeed.
+  // Alerts are suppressed until a genuinely live candle arrives.
+  // A candle is considered live when its closeTime is within 2× the timeframe of now.
+  private isBootstrapping = true;
 
   constructor(cfg: ScannerConfig, feedFactory?: FeedFactory) {
     this.cfg = cfg;
@@ -131,6 +148,17 @@ export class Scanner {
 
     const price = candle.close;
 
+    // Determine whether this is a live candle (closeTime within 2× the timeframe of now).
+    // Historical bootstrap candles from BinanceFeed arrive in rapid succession and have
+    // past close times — we use this to suppress alert dispatch during bootstrap replay.
+    if (this.isBootstrapping) {
+      const tfMs = timeframeMs(this.cfg.timeframe);
+      if (Date.now() - candle.closeTime <= tfMs * 2) {
+        this.isBootstrapping = false;
+        logger.info(`[Scanner] Bootstrap complete — live candles now active: ${this.cfg.symbol} ${this.cfg.timeframe}`);
+      }
+    }
+
     if (!this.isReady) {
       // Accumulate bootstrap candles
       this.bootstrapBuffer.push(price);
@@ -184,6 +212,12 @@ export class Scanner {
     }
 
     if (!crossType) return;
+
+    // Suppress alerts during historical bootstrap replay
+    if (this.isBootstrapping) {
+      logger.debug(`[Scanner] Bootstrap cross suppressed (historical): ${this.cfg.symbol} ${this.cfg.timeframe} ${crossType}`);
+      return;
+    }
 
     const signal = composeCrossSignal(
       candle.symbol,
