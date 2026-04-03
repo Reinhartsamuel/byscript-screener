@@ -16,13 +16,7 @@ interface AuthContextValue {
   logout: () => void;
 }
 
-const TOKEN_KEY   = 'screener_token';
-const ADMIN_EMAILS = (process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? '')
-  .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
-
-function resolveRole(email: string): 'admin' | 'user' {
-  return ADMIN_EMAILS.includes(email.toLowerCase()) ? 'admin' : 'user';
-}
+const TOKEN_KEY = 'screener_token';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -46,7 +40,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return res.json() as Promise<{ id: number; email: string; displayName: string }>;
       })
       .then((data) => {
-        setUser({ id: data.id, name: data.displayName, email: data.email, role: resolveRole(data.email) });
+        setUser({ id: data.id, name: data.displayName, email: data.email, role: 'user' });
       })
       .catch(() => {
         localStorage.removeItem(TOKEN_KEY);
@@ -68,7 +62,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: data.error ?? 'Login failed' };
       }
       localStorage.setItem(TOKEN_KEY, data.token);
-      setUser({ id: data.user.id, name: data.user.displayName, email: data.user.email, role: resolveRole(data.user.email) });
+      setUser({ id: data.user.id, name: data.user.displayName, email: data.user.email, role: 'user' });
       return { success: true };
     } catch {
       return { success: false, error: 'Network error — please try again' };

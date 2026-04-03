@@ -1,29 +1,30 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { AuthProvider, useAuth } from '@/lib/auth';
+import React, { useEffect, useState } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
 import { AdminSidebar } from '@/components/AdminSidebar';
 
-function AdminShell({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
-  const router            = useRouter();
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const router   = useRouter();
+  const pathname = usePathname();
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (loading) return;
-    if (!user) { router.replace('/login'); return; }
-    if (user.role !== 'admin') { router.replace('/app/screener'); return; }
-  }, [user, loading, router]);
+    // Allow the login page itself to render without a token
+    if (pathname === '/admin/login') { setReady(true); return; }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)]">
-        <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+    const token = localStorage.getItem('admin_token');
+    if (!token) {
+      router.replace('/admin/login');
+    } else {
+      setReady(true);
+    }
+  }, [pathname, router]);
 
-  if (!user || user.role !== 'admin') return null;
+  if (!ready) return null;
+
+  // Login page — no sidebar
+  if (pathname === '/admin/login') return <>{children}</>;
 
   return (
     <div className="flex h-screen bg-[var(--bg)] overflow-hidden">
@@ -34,13 +35,5 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </div>
-  );
-}
-
-export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <AuthProvider>
-      <AdminShell>{children}</AdminShell>
-    </AuthProvider>
   );
 }
