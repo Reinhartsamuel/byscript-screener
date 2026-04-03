@@ -171,7 +171,9 @@ async function runLive(): Promise<void> {
 
   // ── Create scanner pool (merges config file + DB screener_configs) ──────────
   const makeFeedFactory = (pair: (typeof pairs)[0]): FeedFactory =>
-    (onCandleClosed) => multiFeed.getRoutedFeed(pair, onCandleClosed);
+    provider === 'binance'
+      ? (onCandleClosed) => (multiFeed as BinanceMultiFeed).getRoutedFeed(pair.symbol, onCandleClosed)
+      : (onCandleClosed) => (multiFeed as KrakenMultiFeed).getRoutedFeed(pair, onCandleClosed);
 
   await initPool(pairs, multiFeed, makeFeedFactory);
 
