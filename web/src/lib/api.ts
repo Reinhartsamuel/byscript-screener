@@ -1,6 +1,81 @@
 // ─── Backend API ──────────────────────────────────────────────────────────────
 // Calls are proxied via Next.js rewrites: /api/backend/* → http://localhost:3000/*
 
+// ─── Auth helpers ─────────────────────────────────────────────────────────────
+
+/** Returns the Authorization header for authenticated API calls. */
+function authHeaders(): Record<string, string> {
+  try {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('screener_token') : null;
+    if (token) return { Authorization: `Bearer ${token}` };
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+// ─── Screener CRUD ────────────────────────────────────────────────────────────
+
+export interface Screener {
+  id:        number;
+  name:      string;
+  symbol:    string;
+  timeframe: string;
+  emaFast:   number;
+  emaSlow:   number;
+  enabled:   boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateScreenerParams {
+  name?:      string;
+  symbol:     string;
+  timeframe:  string;
+  emaFast:    number;
+  emaSlow:    number;
+}
+
+export async function getScreeners(): Promise<Screener[]> {
+  const res = await fetch('/api/backend/screeners', {
+    cache: 'no-store',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<Screener[]>;
+}
+
+export async function createScreener(params: CreateScreenerParams): Promise<Screener> {
+  const res = await fetch('/api/backend/screeners', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const err = await res.json() as { error?: string };
+    throw new Error(err.error ?? `Backend returned ${res.status}`);
+  }
+  return res.json() as Promise<Screener>;
+}
+
+export async function updateScreener(id: number, params: { enabled?: boolean; name?: string }): Promise<Screener> {
+  const res = await fetch(`/api/backend/screeners/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<Screener>;
+}
+
+export async function deleteScreener(id: number): Promise<void> {
+  const res = await fetch(`/api/backend/screeners/${id}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+}
+
 export interface BackendEmaState {
   fast: number;
   slow: number;
@@ -120,26 +195,11 @@ export interface TelegramVerifyResult {
   username?:    string;
 }
 
-/** Reads the current user's ID from localStorage (set by AuthProvider). */
-function getUserIdHeader(): Record<string, string> {
-  try {
-    const raw = typeof window !== 'undefined' ? localStorage.getItem('screener_user') : null;
-    if (raw) {
-      const user = JSON.parse(raw) as { id?: number; email?: string };
-      const id = user.id ?? user.email ?? 'unknown';
-      return { 'X-User-Id': String(id) };
-    }
-  } catch {
-    // ignore
-  }
-  return { 'X-User-Id': 'unknown' };
-}
-
 /** GET /telegram/status — current connection state for the logged-in user */
 export async function getTelegramStatus(): Promise<TelegramStatus> {
   const res = await fetch('/api/backend/telegram/status', {
     cache:   'no-store',
-    headers: getUserIdHeader(),
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
   return res.json() as Promise<TelegramStatus>;
@@ -149,7 +209,7 @@ export async function getTelegramStatus(): Promise<TelegramStatus> {
 export async function requestTelegramConnect(): Promise<TelegramConnectRequest> {
   const res = await fetch('/api/backend/telegram/connect/request', {
     method:  'POST',
-    headers: getUserIdHeader(),
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
   return res.json() as Promise<TelegramConnectRequest>;
@@ -159,7 +219,7 @@ export async function requestTelegramConnect(): Promise<TelegramConnectRequest> 
 export async function verifyTelegramConnect(): Promise<TelegramVerifyResult> {
   const res = await fetch('/api/backend/telegram/connect/verify', {
     method:  'POST',
-    headers: getUserIdHeader(),
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
   return res.json() as Promise<TelegramVerifyResult>;
@@ -169,7 +229,7 @@ export async function verifyTelegramConnect(): Promise<TelegramVerifyResult> {
 export async function sendTelegramTest(): Promise<{ sent: boolean }> {
   const res = await fetch('/api/backend/telegram/test', {
     method:  'POST',
-    headers: getUserIdHeader(),
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
   return res.json() as Promise<{ sent: boolean }>;
@@ -179,7 +239,7 @@ export async function sendTelegramTest(): Promise<{ sent: boolean }> {
 export async function disconnectTelegram(): Promise<void> {
   const res = await fetch('/api/backend/telegram/disconnect', {
     method:  'POST',
-    headers: getUserIdHeader(),
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
 }

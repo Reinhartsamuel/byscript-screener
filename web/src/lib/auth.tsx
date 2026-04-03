@@ -16,13 +16,7 @@ interface AuthContextValue {
   logout: () => void;
 }
 
-const STORAGE_KEY = 'screener_user';
-
-const MOCK_USERS: Array<AuthUser & { password: string }> = [
-  { id: 1, name: 'Edwin',   email: 'admin@screener.app', role: 'admin', password: 'admin' },
-  { id: 2, name: 'Alice',   email: 'alice@screener.app', role: 'user',  password: 'user'  },
-  { id: 3, name: 'Bob',     email: 'bob@screener.app',   role: 'user',  password: 'user'  },
-];
+const TOKEN_KEY = 'screener_token';
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -31,30 +25,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) setUser(JSON.parse(stored) as AuthUser);
-    } catch {
-      // ignore
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) {
+      setLoading(false);
+      return;
     }
-    setLoading(false);
+    // Validate token by calling /auth/me
+    fetch('/api/backend/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('Token invalid');
+        return res.json() as Promise<{ id: number; email: string; displayName: string }>;
+      })
+      .then((data) => {
+        setUser({ id: data.id, name: data.displayName, email: data.email, role: 'user' });
+      })
+      .catch(() => {
+        localStorage.removeItem(TOKEN_KEY);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, []);
 
   const login = async (email: string, password: string) => {
-    const found = MOCK_USERS.find(
-      (u) => u.email === email && u.password === password,
-    );
-    if (!found) return { success: false, error: 'Invalid email or password' };
-    const { password: _pw, ...authUser } = found;
-    void _pw;
-    setUser(authUser);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(authUser));
-    return { success: true };
+    try {
+      const res = await fetch('/api/backend/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json() as { token?: string; user?: { id: number; email: string; displayName: string }; error?: string };
+      if (!res.ok || !data.token || !data.user) {
+        return { success: false, error: data.error ?? 'Login failed' };
+      }
+      localStorage.setItem(TOKEN_KEY, data.token);
+      setUser({ id: data.user.id, name: data.user.displayName, email: data.user.email, role: 'user' });
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Network error — please try again' };
+    }
   };
 
   const logout = () => {
     setUser(null);
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(TOKEN_KEY);
   };
 
   return (
@@ -68,4 +85,11 @@ export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within <AuthProvider>');
   return ctx;
+}
+
+/** Returns the Authorization header for API calls. */
+export function getAuthHeader(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  const token = localStorage.getItem(TOKEN_KEY);
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
