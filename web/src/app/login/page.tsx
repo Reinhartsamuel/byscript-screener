@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useAuth, AuthProvider } from '@/lib/auth';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -10,8 +11,8 @@ function LoginForm() {
   const { user, login } = useAuth();
   const router           = useRouter();
 
-  const [email,    setEmail]    = useState('admin@screener.app');
-  const [password, setPassword] = useState('admin');
+  const [email,    setEmail]    = useState('');
+  const [password, setPassword] = useState('');
   const [error,    setError]    = useState('');
   const [loading,  setLoading]  = useState(false);
 
@@ -91,25 +92,13 @@ function LoginForm() {
             </Button>
           </form>
 
-          {/* Dev credentials hint */}
-          <div className="mt-6 pt-5 border-t border-[var(--border)]">
-            <p className="text-xs text-[var(--text-muted)] mb-2 font-medium">Demo credentials</p>
-            <div className="space-y-1.5">
-              {[
-                { label: 'Admin', email: 'admin@screener.app', password: 'admin' },
-                { label: 'User',  email: 'alice@screener.app', password: 'user'  },
-              ].map((cred) => (
-                <button
-                  key={cred.email}
-                  type="button"
-                  onClick={() => { setEmail(cred.email); setPassword(cred.password); }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] hover:border-[var(--border-light)] transition-colors"
-                >
-                  <span className="text-xs text-indigo-400 font-medium">{cred.label}</span>
-                  <span className="text-xs text-[var(--text-muted)] ml-2">{cred.email}</span>
-                </button>
-              ))}
-            </div>
+          <div className="mt-6 pt-5 border-t border-[var(--border)] text-center">
+            <p className="text-sm text-[var(--text-muted)]">
+              Don&apos;t have an account?{' '}
+              <Link href="/register" className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors">
+                Create one
+              </Link>
+            </p>
           </div>
         </div>
       </div>

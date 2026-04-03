@@ -1,21 +1,29 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Topbar } from '@/components/Topbar';
 import { Button } from '@/components/ui/Button';
 import { ScreenerCard } from '@/components/ScreenerCard';
 import { CreateScreenerModal } from '@/components/CreateScreenerModal';
-import { getLiveScreeners } from '@/lib/api';
+import { getScreeners, updateScreener, deleteScreener, type Screener } from '@/lib/api';
 import type { MockScreener } from '@/lib/mock';
 
 type FilterTab = 'all' | 'active' | 'paused';
 
-// Stable numeric ID for a pairKey so rerenders don't reset local overrides
-function pairId(symbol: string, timeframe: string): number {
-  let h = 0;
-  const s = `${symbol}:${timeframe}`;
-  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
-  return Math.abs(h);
+/** Map Screener (DB) → MockScreener (UI) */
+function toMock(s: Screener): MockScreener {
+  return {
+    id:           s.id,
+    name:         s.name,
+    symbol:       s.symbol,
+    timeframe:    s.timeframe,
+    emaFast:      s.emaFast,
+    emaSlow:      s.emaSlow,
+    status:       s.enabled ? 'active' : 'paused',
+    lastSignal:   null,
+    lastSignalAt: null,
+    owner:        'me',
+  };
 }
 
 export default function ScreenerPage() {
@@ -27,32 +35,10 @@ export default function ScreenerPage() {
   const [editingScreener, setEditingScreener] = useState<MockScreener | undefined>(undefined);
   const [filter,          setFilter]          = useState<FilterTab>('all');
 
-  // Local overrides — survive auto-refresh
-  const localPaused  = useRef(new Set<number>());
-  const localDeleted = useRef(new Set<number>());
-  const localAdded   = useRef<MockScreener[]>([]);
-
-  const fetchAndMerge = useCallback(async () => {
+  const fetchScreeners = useCallback(async () => {
     try {
-      const live = await getLiveScreeners();
-
-      // Assign stable IDs so local overrides match across refreshes
-      const mapped = live.map((s) => ({ ...s, id: pairId(s.symbol, s.timeframe) }));
-
-      setScreeners([
-        // Backend screeners with local overrides applied
-        ...mapped
-          .filter((s) => !localDeleted.current.has(s.id))
-          .map((s) => ({
-            ...s,
-            status: localPaused.current.has(s.id)
-              ? ('paused' as const)
-              : s.status,
-          })),
-        // User-added screeners (local only)
-        ...localAdded.current.filter((s) => !localDeleted.current.has(s.id)),
-      ]);
-
+      const data = await getScreeners();
+      setScreeners(data.map(toMock));
       setLastUpdated(new Date());
       setError(null);
     } catch (err: unknown) {
@@ -65,10 +51,10 @@ export default function ScreenerPage() {
 
   // Initial fetch + 15s auto-refresh
   useEffect(() => {
-    void fetchAndMerge();
-    const interval = setInterval(() => void fetchAndMerge(), 15_000);
+    void fetchScreeners();
+    const interval = setInterval(() => void fetchScreeners(), 15_000);
     return () => clearInterval(interval);
-  }, [fetchAndMerge]);
+  }, [fetchScreeners]);
 
   const activeCount = screeners.filter((s) => s.status === 'active').length;
   const filtered    = screeners.filter((s) => filter === 'all' || s.status === filter);
@@ -76,7 +62,6 @@ export default function ScreenerPage() {
   // ── Handlers ──────────────────────────────────────────────────────────────────
 
   const handleCreated = (s: MockScreener) => {
-    localAdded.current = [s, ...localAdded.current];
     setScreeners((prev) => [s, ...prev]);
   };
 
@@ -88,22 +73,35 @@ export default function ScreenerPage() {
     setShowModal(true);
   };
 
-  const handleToggle = (id: number) => {
+  const handleToggle = async (id: number) => {
+    const current = screeners.find((s) => s.id === id);
+    if (!current) return;
+    const newEnabled = current.status === 'paused';
+
+    // Optimistic update
     setScreeners((prev) =>
-      prev.map((s) => {
-        if (s.id !== id) return s;
-        const next = s.status === 'active' ? 'paused' : 'active';
-        if (next === 'paused') localPaused.current.add(id);
-        else localPaused.current.delete(id);
-        return { ...s, status: next };
-      }),
+      prev.map((s) => s.id === id ? { ...s, status: newEnabled ? 'active' : 'paused' } : s),
     );
+
+    try {
+      await updateScreener(id, { enabled: newEnabled });
+    } catch {
+      // Rollback on error
+      setScreeners((prev) =>
+        prev.map((s) => s.id === id ? { ...s, status: current.status } : s),
+      );
+    }
   };
 
-  const handleDelete = (id: number) => {
-    localDeleted.current.add(id);
-    localAdded.current = localAdded.current.filter((s) => s.id !== id);
+  const handleDelete = async (id: number) => {
+    // Optimistic removal
     setScreeners((prev) => prev.filter((s) => s.id !== id));
+    try {
+      await deleteScreener(id);
+    } catch {
+      // Rollback — re-fetch
+      void fetchScreeners();
+    }
   };
 
   const handleOpenCreate = () => {
@@ -183,7 +181,11 @@ export default function ScreenerPage() {
             <svg className="w-4 h-4 text-red-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
             </svg>
-            <p className="text-sm text-red-400">Backend unreachable — showing last known data. <span className="text-red-300">{error}</span></p>
+            <p className="text-sm text-red-400">
+              {error.includes('401')
+                ? 'Session expired — please sign in again.'
+                : `Backend unreachable — ${error}`}
+            </p>
           </div>
         )}
 

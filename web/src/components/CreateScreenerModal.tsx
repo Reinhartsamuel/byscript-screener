@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Input, Select } from './ui/Input';
+import { createScreener, updateScreener } from '@/lib/api';
 import type { MockScreener } from '@/lib/mock';
 
 const ASSETS = [
@@ -21,7 +22,8 @@ interface ScreenerModalProps {
   initialData?: MockScreener;
   onCreated:    (s: MockScreener) => void;
   onUpdated:    (s: MockScreener) => void;
-  nextId:       number;
+  /** Kept for backwards compat but no longer used — IDs come from DB */
+  nextId?:      number;
 }
 
 export function CreateScreenerModal({
@@ -30,7 +32,6 @@ export function CreateScreenerModal({
   initialData,
   onCreated,
   onUpdated,
-  nextId,
 }: ScreenerModalProps) {
   const isEdit = Boolean(initialData);
 
@@ -40,16 +41,19 @@ export function CreateScreenerModal({
   const [emaSlow,   setEmaSlow]   = useState('21');
   const [name,      setName]      = useState('');
   const [errors,    setErrors]    = useState<Record<string, string>>({});
+  const [loading,   setLoading]   = useState(false);
+  const [apiError,  setApiError]  = useState('');
 
   // Sync fields when modal opens (create → defaults; edit → existing values)
   useEffect(() => {
     if (open) {
-      setSymbol(initialData?.symbol    ?? 'BTCUSDT');
+      setSymbol(initialData?.symbol       ?? 'BTCUSDT');
       setTimeframe(initialData?.timeframe ?? '1m');
       setEmaFast(String(initialData?.emaFast  ?? 9));
       setEmaSlow(String(initialData?.emaSlow  ?? 21));
       setName(initialData?.name ?? '');
       setErrors({});
+      setApiError('');
     }
   }, [open, initialData]);
 
@@ -64,37 +68,44 @@ export function CreateScreenerModal({
     return errs;
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const errs = validate();
     if (Object.keys(errs).length > 0) { setErrors(errs); return; }
     setErrors({});
+    setApiError('');
+    setLoading(true);
 
     const resolvedName = name.trim() || `${symbol.replace('USDT', '')} ${timeframe}`;
+    const fast = parseInt(emaFast, 10);
+    const slow = parseInt(emaSlow, 10);
 
-    if (isEdit && initialData) {
-      onUpdated({
-        ...initialData,
-        symbol,
-        timeframe,
-        emaFast: parseInt(emaFast, 10),
-        emaSlow: parseInt(emaSlow, 10),
-        name:    resolvedName,
-      });
-    } else {
-      onCreated({
-        id:           nextId,
-        name:         resolvedName,
-        symbol,
-        timeframe,
-        emaFast:      parseInt(emaFast, 10),
-        emaSlow:      parseInt(emaSlow, 10),
-        status:       'active',
-        lastSignal:   null,
-        lastSignalAt: null,
-        owner:        'You',
-      });
+    try {
+      if (isEdit && initialData) {
+        // Edit: update name only via PATCH (symbol/timeframe/EMA are immutable for now)
+        await updateScreener(initialData.id, { name: resolvedName });
+        onUpdated({ ...initialData, name: resolvedName });
+      } else {
+        // Create: call real API
+        const created = await createScreener({ name: resolvedName, symbol, timeframe, emaFast: fast, emaSlow: slow });
+        onCreated({
+          id:           created.id,
+          name:         created.name,
+          symbol:       created.symbol,
+          timeframe:    created.timeframe,
+          emaFast:      created.emaFast,
+          emaSlow:      created.emaSlow,
+          status:       created.enabled ? 'active' : 'paused',
+          lastSignal:   null,
+          lastSignalAt: null,
+          owner:        'me',
+        });
+      }
+      onClose();
+    } catch (err: unknown) {
+      setApiError(err instanceof Error ? err.message : 'Failed to save screener');
+    } finally {
+      setLoading(false);
     }
-    onClose();
   };
 
   return (
@@ -104,8 +115,8 @@ export function CreateScreenerModal({
       title={isEdit ? 'Edit Screener' : 'New Screener'}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleSubmit}>
+          <Button variant="ghost" onClick={onClose} disabled={loading}>Cancel</Button>
+          <Button onClick={() => void handleSubmit()} loading={loading}>
             {isEdit ? 'Save Changes' : 'Create Screener'}
           </Button>
         </>
@@ -124,6 +135,7 @@ export function CreateScreenerModal({
           label="Asset"
           value={symbol}
           onChange={(e) => setSymbol(e.target.value)}
+          disabled={isEdit}
         >
           {ASSETS.map((a) => (
             <option key={a.value} value={a.value}>{a.label}</option>
@@ -134,6 +146,7 @@ export function CreateScreenerModal({
           label="Timeframe"
           value={timeframe}
           onChange={(e) => setTimeframe(e.target.value)}
+          disabled={isEdit}
         >
           {TIMEFRAMES.map((tf) => (
             <option key={tf} value={tf}>{tf}</option>
@@ -148,6 +161,7 @@ export function CreateScreenerModal({
             onChange={(e) => setEmaFast(e.target.value)}
             error={errors.emaFast}
             min={2}
+            disabled={isEdit}
           />
           <Input
             label="EMA Slow"
@@ -156,6 +170,7 @@ export function CreateScreenerModal({
             onChange={(e) => setEmaSlow(e.target.value)}
             error={errors.emaSlow}
             min={2}
+            disabled={isEdit}
           />
         </div>
 
@@ -170,6 +185,12 @@ export function CreateScreenerModal({
             <span className="text-indigo-400">{emaSlow}</span>
           </p>
         </div>
+
+        {apiError && (
+          <div className="bg-red-900/20 border border-red-800/40 rounded-lg px-3 py-2 text-sm text-red-400">
+            {apiError}
+          </div>
+        )}
       </div>
     </Modal>
   );
