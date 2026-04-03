@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Table, TableHead, Th, TableBody, Tr, Td } from '@/components/ui/Table';
-import { getBackendStatus, type BackendStatus } from '@/lib/api';
+import { getBackendStatus, getCandleInventory, type BackendStatus, type CandleInventoryRow } from '@/lib/api';
 
 function DepBadge({ enabled, ready, note }: { enabled: boolean; ready: boolean | null; note?: string }) {
   if (!enabled) return <Badge variant="neutral">Disabled{note ? ` — ${note}` : ''}</Badge>;
@@ -23,14 +23,19 @@ function formatTime(iso: string | null) {
 
 export default function AdminSystemPage() {
   const [status,      setStatus]      = useState<BackendStatus | null>(null);
+  const [inventory,   setInventory]   = useState<CandleInventoryRow[]>([]);
   const [error,       setError]       = useState<string | null>(null);
   const [loading,     setLoading]     = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
 
   const fetchStatus = useCallback(async () => {
     try {
-      const data = await getBackendStatus();
+      const [data, inv] = await Promise.all([
+        getBackendStatus(),
+        getCandleInventory().catch(() => [] as CandleInventoryRow[]),
+      ]);
       setStatus(data);
+      setInventory(inv);
       setError(null);
       setLastRefresh(new Date());
     } catch (err) {
@@ -205,6 +210,50 @@ export default function AdminSystemPage() {
                 </TableBody>
               </Table>
             </Card>
+
+            {/* Candle data inventory */}
+            {inventory.length > 0 && (
+              <Card>
+                <h2 className="text-sm font-semibold text-[var(--text)] mb-4">Candle Data Inventory</h2>
+                <Table>
+                  <TableHead>
+                    <Th>Timeframe</Th>
+                    <Th>Symbol</Th>
+                    <Th>Count</Th>
+                    <Th>Oldest</Th>
+                    <Th>Newest</Th>
+                  </TableHead>
+                  <TableBody>
+                    {inventory.map((row) => (
+                      <Tr key={`${row.timeframe}-${row.symbol}`}>
+                        <Td>
+                          <span className="font-mono text-xs bg-[var(--surface-2)] px-1.5 py-0.5 rounded border border-[var(--border)]">
+                            {row.timeframe}
+                          </span>
+                        </Td>
+                        <Td>
+                          <span className="font-mono text-xs text-amber-400">{row.symbol.replace('USDT', '')}</span>
+                          <span className="text-[var(--text-muted)] text-xs">/USDT</span>
+                        </Td>
+                        <Td>
+                          <span className="font-mono text-xs text-indigo-400">{row.count.toLocaleString()}</span>
+                        </Td>
+                        <Td>
+                          <span className="text-xs text-[var(--text-muted)]">
+                            {row.oldest ? new Date(row.oldest).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' }) : '—'}
+                          </span>
+                        </Td>
+                        <Td>
+                          <span className="text-xs text-[var(--text-muted)]">
+                            {row.newest ? new Date(row.newest).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '—'}
+                          </span>
+                        </Td>
+                      </Tr>
+                    ))}
+                  </TableBody>
+                </Table>
+              </Card>
+            )}
 
             {/* Recent signals from backend */}
             {status.recentSignals.length > 0 && (

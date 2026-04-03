@@ -222,3 +222,49 @@ export async function getCandleCounts(): Promise<Record<string, number>> {
 
   return Object.fromEntries(rows.map((r) => [r.symbol, parseInt(r.count, 10)]));
 }
+
+export interface CandleInventoryRow {
+  timeframe: string;
+  table:     string;
+  symbol:    string;
+  count:     number;
+  oldest:    string | null;
+  newest:    string | null;
+}
+
+/**
+ * Full candle inventory — count + oldest + newest per symbol per timeframe.
+ * Queries all 8 tables (1m hypertable + 7 continuous aggregates) in parallel.
+ */
+export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
+  if (!isPostgresEnabled()) return [];
+
+  const entries = Object.entries(TIMEFRAME_TABLE);
+  const results = await Promise.all(
+    entries.map(async ([timeframe, table]) => {
+      try {
+        const rows = await query<{ symbol: string; count: string; oldest: Date | null; newest: Date | null }>(
+          `SELECT symbol,
+                  COUNT(*)     AS count,
+                  MIN(open_time) AS oldest,
+                  MAX(open_time) AS newest
+           FROM ${table}
+           GROUP BY symbol
+           ORDER BY symbol`,
+        );
+        return rows.map((r) => ({
+          timeframe,
+          table,
+          symbol:  r.symbol,
+          count:   parseInt(r.count, 10),
+          oldest:  r.oldest ? new Date(r.oldest).toISOString() : null,
+          newest:  r.newest ? new Date(r.newest).toISOString() : null,
+        }));
+      } catch {
+        return [] as CandleInventoryRow[];
+      }
+    }),
+  );
+
+  return results.flat();
+}

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { fetchCandles, getCandleCounts, TIMEFRAME_TABLE } from '../../persistence/repositories/candleRepo';
+import { fetchCandles, getCandleCounts, getCandleInventory, TIMEFRAME_TABLE } from '../../persistence/repositories/candleRepo';
 
 export const candleRouter = Router();
 
@@ -69,9 +69,9 @@ candleRouter.get('/:symbol/:timeframe', async (req: Request, res: Response) => {
 /**
  * GET /candles/info
  *
- * Returns candle counts per symbol in candles_1m (for health monitoring).
+ * Returns full candle inventory: count + oldest + newest per symbol per timeframe.
  */
 candleRouter.get('/info', async (_req: Request, res: Response) => {
-  const counts = await getCandleCounts();
-  res.json({ counts });
+  const [counts, inventory] = await Promise.all([getCandleCounts(), getCandleInventory()]);
+  res.json({ counts, inventory });
 });

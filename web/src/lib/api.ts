@@ -179,6 +179,22 @@ export interface CandleBar {
   volume:    number;
 }
 
+export interface CandleInventoryRow {
+  timeframe: string;
+  table:     string;
+  symbol:    string;
+  count:     number;
+  oldest:    string | null;
+  newest:    string | null;
+}
+
+export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
+  const res = await fetch('/api/backend/candles/info', { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  const json = await res.json() as { inventory: CandleInventoryRow[] };
+  return json.inventory;
+}
+
 export async function getCandles(
   symbol:    string,
   timeframe: string,
