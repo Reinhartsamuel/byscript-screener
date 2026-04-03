@@ -13,7 +13,7 @@
     "dev:watch": "NODE_OPTIONS=--use-system-ca nodemon --exec 'ts-node --transpile-only src/index.ts'",
     "test": "vitest run",
     "test:watch": "vitest",
-    "migrate": "node -e \"require('dotenv').config(); const { execSync } = require('child_process'); execSync('psql $DATABASE_URL -f migrations/001_init.sql', { stdio: 'inherit' });\"",
+    "migrate": "ts-node --transpile-only scripts/migrate.ts",
     "replay": "HISTORICAL_REPLAY=true NODE_OPTIONS=--use-system-ca ts-node --transpile-only src/index.ts",
     "lint": "tsc --noEmit"
   },
