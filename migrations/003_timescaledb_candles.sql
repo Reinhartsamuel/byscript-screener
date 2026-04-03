@@ -64,7 +64,7 @@ GROUP BY symbol, time_bucket('5 minutes', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_5m',
-  start_offset    => INTERVAL '10 minutes',
+  start_offset    => NULL,
   end_offset      => INTERVAL '5 minutes',
   schedule_interval => INTERVAL '5 minutes',
   if_not_exists   => TRUE
@@ -86,7 +86,7 @@ GROUP BY symbol, time_bucket('15 minutes', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_15m',
-  start_offset    => INTERVAL '30 minutes',
+  start_offset    => NULL,
   end_offset      => INTERVAL '15 minutes',
   schedule_interval => INTERVAL '15 minutes',
   if_not_exists   => TRUE
@@ -108,7 +108,7 @@ GROUP BY symbol, time_bucket('30 minutes', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_30m',
-  start_offset    => INTERVAL '1 hour',
+  start_offset    => NULL,
   end_offset      => INTERVAL '30 minutes',
   schedule_interval => INTERVAL '30 minutes',
   if_not_exists   => TRUE
@@ -130,7 +130,7 @@ GROUP BY symbol, time_bucket('1 hour', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_1h',
-  start_offset    => INTERVAL '2 hours',
+  start_offset    => NULL,
   end_offset      => INTERVAL '1 hour',
   schedule_interval => INTERVAL '1 hour',
   if_not_exists   => TRUE
@@ -152,7 +152,7 @@ GROUP BY symbol, time_bucket('4 hours', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_4h',
-  start_offset    => INTERVAL '8 hours',
+  start_offset    => NULL,
   end_offset      => INTERVAL '4 hours',
   schedule_interval => INTERVAL '4 hours',
   if_not_exists   => TRUE
@@ -174,7 +174,7 @@ GROUP BY symbol, time_bucket('1 day', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_1d',
-  start_offset    => INTERVAL '2 days',
+  start_offset    => NULL,
   end_offset      => INTERVAL '1 day',
   schedule_interval => INTERVAL '1 hour',
   if_not_exists   => TRUE
@@ -196,7 +196,7 @@ GROUP BY symbol, time_bucket('1 week', open_time)
 WITH NO DATA;
 
 SELECT add_continuous_aggregate_policy('candles_1w',
-  start_offset    => INTERVAL '2 weeks',
+  start_offset    => NULL,
   end_offset      => INTERVAL '1 week',
   schedule_interval => INTERVAL '4 hours',
   if_not_exists   => TRUE
