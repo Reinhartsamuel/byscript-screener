@@ -177,12 +177,18 @@ export class BinanceMultiFeed {
     });
 
     ws.on('message', (raw: Buffer) => {
+      // 1. Log every raw message received
+      logger.info('[BinanceMultiFeed] WS message received');
+
       let msg: BinanceCombinedMessage;
       try {
         msg = JSON.parse(raw.toString()) as BinanceCombinedMessage;
       } catch {
         return;
       }
+
+      // 2. Log after parsing — event type, symbol, interval, isClosed
+      logger.info(`[BinanceMultiFeed] Parsed: ${msg.data?.k?.s ?? '?'} ${msg.data?.k?.i ?? '?'} closed=${msg.data?.k?.x ?? '?'}`);
 
       if (msg.data?.e !== 'kline' || !msg.data.k.x) return;
 
@@ -215,10 +221,13 @@ export class BinanceMultiFeed {
         );
       }
 
-      // Persist — non-fatal fire-and-forget; errors logged prominently
-      insertCandle1m(candle).catch((err: unknown) => {
-        logger.error('[BinanceMultiFeed] ❌ Failed to persist candle to DB:', err instanceof Error ? err.message : err);
-      });
+      // 3. Log that a closed candle is about to be inserted
+      logger.info(`[BinanceMultiFeed] Inserting closed candle: ${candle.symbol} ${candle.closeTime}`);
+
+      // 4. Persist — log success or failure explicitly
+      insertCandle1m(candle)
+        .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
+        .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
 
       // Fan-out to all registered handlers for this symbol
       const handlers = this.registry.get(sym);
