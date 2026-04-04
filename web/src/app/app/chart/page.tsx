@@ -147,8 +147,10 @@ export default function ChartPage() {
   });
   const [fitTrigger,    setFitTrigger]    = useState(0);
   const [hoveredCandle, setHoveredCandle] = useState<CandleBar | null>(null);
+  const [tzOpen,        setTzOpen]        = useState(false);
 
   const pickerWrapperRef = useRef<HTMLDivElement>(null);
+  const tzWrapperRef     = useRef<HTMLDivElement>(null);
 
   // Indicator state lives in context (shared with sidebar)
   const { indicators, visibility } = useIndicators();
@@ -176,6 +178,23 @@ export default function ChartPage() {
       document.removeEventListener('keydown', onKey);
     };
   }, [pickerOpen]);
+
+  // Close timezone dropdown on outside click or Escape
+  useEffect(() => {
+    if (!tzOpen) return;
+    function onMouse(e: MouseEvent) {
+      if (!tzWrapperRef.current?.contains(e.target as Node)) setTzOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setTzOpen(false);
+    }
+    document.addEventListener('mousedown', onMouse);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onMouse);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [tzOpen]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -266,17 +285,59 @@ export default function ChartPage() {
         <div className="w-px h-5 bg-[var(--border)]" />
 
         {/* Timezone selector */}
-        <select
-          value={timezone}
-          onChange={(e) => setTimezone(e.target.value)}
-          className="px-2 py-1.5 rounded text-xs font-medium bg-transparent border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] focus:outline-none focus:border-indigo-500 cursor-pointer"
-        >
-          {TIMEZONES.map((tz) => (
-            <option key={tz.label} value={tz.value} className="bg-[#0d0d14]">
-              {tz.label}
-            </option>
-          ))}
-        </select>
+        <div ref={tzWrapperRef} className="relative">
+          <button
+            onClick={() => setTzOpen((v) => !v)}
+            className={`flex items-center gap-1.5 px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
+              tzOpen
+                ? 'border-indigo-500 text-[var(--text)] bg-white/5'
+                : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5'
+            }`}
+          >
+            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+              <path d="M2 12h20" />
+            </svg>
+            <span className="max-w-[120px] truncate">
+              {TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone}
+            </span>
+            <svg
+              className={`w-3 h-3 text-[var(--text-muted)] transition-transform shrink-0 ${tzOpen ? 'rotate-180' : ''}`}
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+
+          {tzOpen && (
+            <div
+              className="absolute left-0 top-full mt-1 z-40 rounded-lg border border-[var(--border)] bg-[#111118] shadow-xl py-1"
+              style={{ minWidth: '200px', maxHeight: '320px', overflowY: 'auto' }}
+            >
+              {TIMEZONES.map((tz) => (
+                <button
+                  key={tz.label}
+                  onClick={() => { setTimezone(tz.value); setTzOpen(false); }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
+                    timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label
+                      ? 'bg-indigo-600/20 text-[var(--text)]'
+                      : timezone === tz.value
+                        ? 'bg-indigo-600/10 text-[var(--text-muted)]'
+                        : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span className="truncate">{tz.label}</span>
+                  {timezone === tz.value && (
+                    <svg className="w-3 h-3 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Fit to screen */}
         <button
