@@ -1,17 +1,16 @@
 import 'dotenv/config';
 import { config } from './config/env';
 import { expandedPairs } from './config/scanPairs';
-import { Scanner, FeedFactory } from './worker/scanner';
+import { Scanner } from './worker/scanner';
 import { HistoricalFeed } from './feed/historicalFeed';
 import { BinanceMultiFeed } from './feed/binanceMultiFeed';
-import { KrakenMultiFeed } from './feed/krakenMultiFeed';
 import { createApp, startServer, appStatus } from './server/app';
 import { startPolling, stopPolling } from './dispatcher/telegramConnect';
 import { closePool, query } from './persistence/db';
 import { closeRedis, getRedis } from './persistence/redis';
 import { logger } from './utils/logger';
 import { initPool, startAll, stopAll } from './worker/scannerPool';
-import { runBackfillJob } from './jobs/backfillJob';
+import { runGapRecovery } from './jobs/gapRecovery';
 
 async function main(): Promise<void> {
   // ── Historical replay mode ──────────────────────────────────────────────────
@@ -27,7 +26,7 @@ async function main(): Promise<void> {
 // ─── Replay mode ────────────────────────────────────────────────────────────────
 
 async function runReplay(): Promise<void> {
-  logger.info('=== Screener App — HISTORICAL REPLAY MODE ===');
+  logger.info('=== Signal Alert Engine — HISTORICAL REPLAY MODE ===');
   logger.info(`Symbol:    ${config.scanner.symbol}`);
   logger.info(`Timeframe: ${config.scanner.timeframe}`);
   logger.info(`EMA:       ${config.scanner.emaFast} / ${config.scanner.emaSlow}`);
@@ -68,8 +67,6 @@ async function runReplay(): Promise<void> {
   logger.info('[Server] Press Ctrl+C to exit.');
 
   // Keep process alive so the user can query /status after replay completes.
-  // The HTTP server's open socket already holds the event loop; register
-  // SIGINT/SIGTERM so Ctrl+C exits cleanly.
   process.on('SIGINT', () => {
     logger.info('[Main] Shutting down.');
     process.exit(0);
@@ -84,24 +81,20 @@ async function runReplay(): Promise<void> {
 
 async function runLive(): Promise<void> {
   // ── Load scan pairs from scan_config.json ───────────────────────────────────
-  const pairs       = expandedPairs();
-  const uniqueSyms  = new Set(pairs.map((p) => p.symbol)).size;
-  const provider    = config.app.marketDataProvider;
-  const feedLabel   = provider === 'binance'
-    ? 'Binance Futures WebSocket (combined stream)'
-    : `Kraken WebSocket v2 (multi-subscribe)`;
+  const pairs      = expandedPairs();
+  const uniqueSyms = new Set(pairs.map((p) => p.symbol)).size;
 
-  logger.info('=== Screener App — Live Mode ===');
-  logger.info(`Provider:  ${feedLabel}`);
+  logger.info('=== Signal Alert Engine — Live Mode ===');
+  logger.info(`Provider:  Binance Futures WebSocket (combined stream)`);
   logger.info(`Pairs:     ${pairs.length} streams — ${uniqueSyms} symbols`);
   pairs.forEach((p) =>
     logger.info(`           ${p.symbol} ${p.timeframe}  EMA${p.emaFast}/${p.emaSlow}`),
   );
 
   // ── Log active dev flags ──────────────────────────────────────────────────
-  if (config.flags.dryRun)          logger.warn('[Config] DRY_RUN=true — Postgres suppressed');
-  if (config.flags.feedsDisabled)   logger.warn('[Config] FEEDS_DISABLED=true — market data feeds will not start');
-  if (config.flags.redisDisabled)   logger.warn('[Config] REDIS_DISABLED=true — in-memory EMA state and dedup');
+  if (config.flags.dryRun)           logger.warn('[Config] DRY_RUN=true — Postgres suppressed');
+  if (config.flags.feedsDisabled)    logger.warn('[Config] FEEDS_DISABLED=true — market data feeds will not start');
+  if (config.flags.redisDisabled)    logger.warn('[Config] REDIS_DISABLED=true — in-memory EMA state and dedup');
   if (config.flags.postgresDisabled) logger.warn('[Config] POSTGRES_DISABLED=true — signal persistence skipped');
   logTelegramStatus();
 
@@ -159,42 +152,26 @@ async function runLive(): Promise<void> {
     return;
   }
 
-  // ── Create shared MultiFeed (one WS for all pairs) ──────────────────────────
-  const multiFeed = provider === 'binance'
-    ? new BinanceMultiFeed(pairs, {
-        wsUrl:   config.binance.wsUrl,
-        restUrl: config.binance.restUrl,
-      })
-    : new KrakenMultiFeed(pairs, {
-        wsUrl:         config.kraken.wsUrl,
-        tlsSkipVerify: config.kraken.tlsSkipVerify,
-      });
+  // ── Create shared BinanceMultiFeed (one WS for all pairs) ──────────────────
+  const multiFeed = new BinanceMultiFeed(pairs, {
+    wsUrl:   config.binance.wsUrl,
+    restUrl: config.binance.restUrl,
+  });
 
-  // ── Create engine / scanner pool (merges config file + DB screener_configs) ─
-  // Binance: AssetEngine per symbol — no makeFeedFactory needed (registered inside initPool).
-  // Kraken:  legacy Scanner per combo — makeFeedFactory still required.
-  const makeFeedFactory = provider === 'kraken'
-    ? (pair: (typeof pairs)[0]): FeedFactory =>
-        (onCandleClosed) => (multiFeed as KrakenMultiFeed).getRoutedFeed(pair, onCandleClosed)
-    : undefined;
+  // ── Create engine pool (merges config file + DB screener_configs) ──────────
+  await initPool(pairs, multiFeed);
 
-  await initPool(pairs, multiFeed, makeFeedFactory);
+  // ── Gap Recovery: fill missing 1m candles since last shutdown ───────────────
+  const uniqueSymbols = [...new Set(pairs.map((p) => p.symbol))];
+  await runGapRecovery(uniqueSymbols);
 
-  // ── Step 1: Start all scanners (registers callbacks, Redis restore) ──────────
+  // ── Step 1: Start all engines (registers callbacks, Redis restore) ──────────
   // Must complete before multiFeed.start() so the callback registry is fully
   // populated before bootstrap candles are dispatched.
   await startAll();
 
   // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
   await multiFeed.start();
-
-  // ── Step 3: Background historical backfill (non-blocking) ────────────────────
-  // Runs after WebSocket is live so healthcheck passes immediately.
-  // Idempotent — skips symbols already covered by 90 days of candle data.
-  const backfillSymbols = [...new Set(pairs.map((p) => p.symbol))];
-  runBackfillJob(backfillSymbols).catch((err: unknown) => {
-    logger.warn('[Main] Background backfill failed:', err instanceof Error ? err.message : err);
-  });
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────
   const shutdown = async (signal: string): Promise<void> => {

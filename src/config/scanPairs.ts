@@ -6,8 +6,6 @@ import * as path from 'path';
 export interface ScanPairConfig {
   /** Binance/internal symbol, e.g. "BTCUSDT" */
   symbol: string;
-  /** Kraken market symbol, e.g. "BTC/USD" */
-  krakenSymbol: string;
   /** Timeframe strings, e.g. ["1m", "5m", "15m", "1h"] */
   timeframes: string[];
   /** Override global emaFast for this symbol (optional) */
@@ -28,8 +26,6 @@ export interface ScanConfigFile {
 export interface ScanPair {
   /** Internal/Binance symbol, e.g. "BTCUSDT" */
   symbol: string;
-  /** Kraken market symbol, e.g. "BTC/USD" */
-  krakenSymbol: string;
   /** Timeframe string, e.g. "1m" */
   timeframe: string;
   emaFast: number;
@@ -77,12 +73,11 @@ export function expandedPairs(): ScanPair[] {
   for (const pair of cfg.pairs) {
     for (const timeframe of pair.timeframes) {
       result.push({
-        symbol:       pair.symbol.toUpperCase(),
-        krakenSymbol: pair.krakenSymbol,
+        symbol:   pair.symbol.toUpperCase(),
         timeframe,
-        emaFast:      pair.emaFast ?? cfg.emaFast,
-        emaSlow:      pair.emaSlow ?? cfg.emaSlow,
-        pairKey:      `${pair.symbol.toUpperCase()}:${timeframe}`,
+        emaFast:  pair.emaFast ?? cfg.emaFast,
+        emaSlow:  pair.emaSlow ?? cfg.emaSlow,
+        pairKey:  `${pair.symbol.toUpperCase()}:${timeframe}`,
       });
     }
   }

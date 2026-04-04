@@ -1,7 +1,6 @@
 import { calcInitialEma, updateEma, emaMultiplier } from '../indicator/ema';
 import { getRelation, EmaRelation } from '../detector/crossDetector';
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { Indicator, IndicatorResult, IndicatorValue } from './indicators/IndicatorBase';
 
 export interface EmaConfig {
   fast: number;
@@ -11,29 +10,19 @@ export interface EmaConfig {
 export interface EmaResult {
   fast:     number;
   slow:     number;
-  /** Current relation between fast and slow EMA. */
   relation: EmaRelation;
 }
 
-// ─── EmaIndicator ─────────────────────────────────────────────────────────────
-
 /**
- * Stateful EMA indicator for one symbol + timeframe.
+ * EMA indicator — implements the Indicator interface.
  *
- * Lifecycle:
- *   1. seed(closes)       — initialize from DB historical data (oldest → newest)
- *   2. restore(fast, slow) — restore from Redis cache (skips seeding step)
- *   3. update(price)       — incremental update on each closed candle
- *
- * Cold-start: if neither seed() nor restore() has been called before the first
- * update(), the indicator accumulates close prices in an internal buffer until
- * enough data is available for the initial EMA calculation.  Once the buffer
- * fills (slowPeriod closes), seed() is called automatically.
- *
- * This class is designed to sit alongside future indicators (RSI, MACD, BB, etc.)
- * that all follow the same seed / update pattern.
+ * Outputs a Record<string, number>: { fast, slow }
+ * The 'relation' (above/below/equal) is derivable from fast vs slow.
  */
-export class EmaIndicator {
+export class EmaIndicator implements Indicator {
+  readonly type   = 'ema';
+  readonly params: Record<string, number>;
+
   readonly fastPeriod: number;
   readonly slowPeriod: number;
 
@@ -42,9 +31,8 @@ export class EmaIndicator {
 
   private _fast:  number | null = null;
   private _slow:  number | null = null;
+  private _prev:  { fast: number; slow: number } | null = null;
   private _ready                = false;
-
-  /** Accumulates close prices until slowPeriod candles have arrived (cold-start). */
   private _coldBuf: number[] = [];
 
   constructor(cfg: EmaConfig) {
@@ -52,16 +40,24 @@ export class EmaIndicator {
     this.slowPeriod = cfg.slow;
     this.kFast      = emaMultiplier(cfg.fast);
     this.kSlow      = emaMultiplier(cfg.slow);
+    this.params     = { fast: cfg.fast, slow: cfg.slow };
   }
 
+  warmupPeriod(): number { return this.slowPeriod; }
   get isReady():   boolean       { return this._ready; }
   get fastValue(): number | null { return this._fast;  }
   get slowValue(): number | null { return this._slow;  }
 
-  /**
-   * Seed from historical close prices (oldest → newest).
-   * Returns true when successful, false if not enough data.
-   */
+  getValue(): IndicatorValue | null {
+    if (this._fast === null || this._slow === null) return null;
+    return { fast: this._fast, slow: this._slow };
+  }
+
+  getPrevValue(): IndicatorValue | null {
+    if (!this._prev) return null;
+    return { fast: this._prev.fast, slow: this._prev.slow };
+  }
+
   seed(closes: number[]): boolean {
     if (closes.length < this.slowPeriod) return false;
     this._fast  = calcInitialEma(closes, this.fastPeriod);
@@ -70,36 +66,40 @@ export class EmaIndicator {
     return true;
   }
 
-  /** Restore from pre-computed EMA values (e.g. Redis). */
   restore(fast: number, slow: number): void {
     this._fast  = fast;
     this._slow  = slow;
     this._ready = true;
   }
 
-  /**
-   * Update with the close price of the latest completed candle.
-   *
-   * Returns the new EMA values once the indicator is ready (after seed/restore
-   * or once the cold-start buffer fills).  Returns null while still accumulating.
-   */
-  update(price: number): EmaResult | null {
+  update(price: number): IndicatorResult | null {
     if (!this._ready) {
       this._coldBuf.push(price);
       if (this._coldBuf.length < this.slowPeriod) return null;
-      // Buffer full — initialise from accumulated data
       this.seed(this._coldBuf);
       this._coldBuf = [];
-      // Fall through — _ready is now true, values set
     } else {
+      this._prev = this._fast !== null && this._slow !== null
+        ? { fast: this._fast, slow: this._slow }
+        : null;
       this._fast = updateEma(price, this._fast!, this.kFast);
       this._slow = updateEma(price, this._slow!, this.kSlow);
     }
 
+    const value: Record<string, number> = { fast: this._fast!, slow: this._slow! };
     return {
-      fast:     this._fast!,
-      slow:     this._slow!,
-      relation: getRelation(this._fast!, this._slow!),
+      value,
+      prev: this._prev ? { fast: this._prev.fast, slow: this._prev.slow } : null,
     };
+  }
+
+  /** Legacy helper used by AssetEngine for cross detection */
+  getRelation(): EmaRelation {
+    return getRelation(this._fast ?? 0, this._slow ?? 0);
+  }
+
+  getPrevRelation(): EmaRelation | null {
+    if (!this._prev) return null;
+    return getRelation(this._prev.fast, this._prev.slow);
   }
 }

@@ -1,6 +1,6 @@
-# Screener App — EMA Cross Alert Engine
+# Screener App — Signal Alert Engine
 
-Backend MVP untuk mendeteksi EMA cross pada Binance Futures dan mengirim notifikasi ke Telegram.
+Backend MVP untuk mendeteksi sinyal teknikal pada Binance Futures dan mengirim notifikasi ke Telegram.
 
 ---
 

@@ -110,12 +110,11 @@ export function createApp(): express.Application {
       } else {
         // Replay: single scanner, use config.scanner fields
         pairs = [{
-          symbol:       config.scanner.symbol,
-          krakenSymbol: '',
-          timeframe:    config.scanner.timeframe,
-          emaFast:      config.scanner.emaFast,
-          emaSlow:      config.scanner.emaSlow,
-          pairKey:      `${config.scanner.symbol}:${config.scanner.timeframe}`,
+          symbol:    config.scanner.symbol,
+          timeframe: config.scanner.timeframe,
+          emaFast:   config.scanner.emaFast,
+          emaSlow:   config.scanner.emaSlow,
+          pairKey:   `${config.scanner.symbol}:${config.scanner.timeframe}`,
         }];
         emaStates = [await getEmaState(config.scanner.symbol, config.scanner.timeframe).catch(() => null)];
       }
@@ -148,9 +147,7 @@ export function createApp(): express.Application {
       const totalCount   = pairs.length;
       const providerLabel = isReplay
         ? 'historical_replay'
-        : config.app.marketDataProvider === 'binance'
-          ? 'binance_websocket'
-          : 'kraken_websocket';
+        : 'binance_websocket';
 
       // ── Recent signals (Postgres, may be empty) ────────────────────────────
       const recentSignals = await getRecentSignals(5);

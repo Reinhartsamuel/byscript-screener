@@ -56,14 +56,6 @@ export const config = {
     wsUrl:   optional('BINANCE_FUTURES_WS_URL',  'wss://fstream.binance.com/ws'),
     restUrl: optional('BINANCE_FUTURES_REST_URL', 'https://fapi.binance.com'),
   },
-  kraken: {
-    wsUrl:         optional('KRAKEN_WS_URL', 'wss://ws.kraken.com/v2'),
-    symbol:        optional('KRAKEN_SYMBOL', 'BTC/USD'),
-    // Safety escape-hatch for dev environments behind SSL-inspecting proxies / VPNs.
-    // When true, TLS certificate verification is skipped for the Kraken WebSocket.
-    // NEVER enable this in production.
-    tlsSkipVerify: flag('KRAKEN_TLS_SKIP_VERIFY'),
-  },
   telegram: {
     botToken,
     chatId,
@@ -82,11 +74,9 @@ export const config = {
     intervalMs: optionalInt('REPLAY_INTERVAL_MS', 100),
   },
   app: {
-    timezone:           optional('APP_TIMEZONE', 'Asia/Jakarta'),
-    port:               optionalInt('PORT', 3000),
-    logLevel:           optional('LOG_LEVEL', 'info'),
-    // 'kraken' (default) | 'binance'
-    marketDataProvider: optional('MARKET_DATA_PROVIDER', 'kraken'),
+    timezone: optional('APP_TIMEZONE', 'Asia/Jakarta'),
+    port:     optionalInt('PORT', 3000),
+    logLevel: optional('LOG_LEVEL', 'info'),
   },
   flags: {
     redisDisabled,
