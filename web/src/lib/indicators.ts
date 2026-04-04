@@ -2,9 +2,15 @@
 
 export type IndicatorConfig =
   | { type: 'ema';    id: string; period: number; color: string }
-  | { type: 'volume' }
-  | { type: 'rsi';   period: number }
-  | { type: 'bb';    period: number; stdDev: number };
+  | { type: 'sma';    id: string; period: number; color: string }
+  | { type: 'wma';    id: string; period: number; color: string }
+  | { type: 'volume'; id: string }
+  | { type: 'rsi';    id: string; period: number }
+  | { type: 'macd';   id: string; fast: number; slow: number; signal: number }
+  | { type: 'bb';     id: string; period: number; stdDev: number }
+  | { type: 'stoch';  id: string; kPeriod: number; dPeriod: number }
+  | { type: 'atr';    id: string; period: number }
+  | { type: 'obv';    id: string };
 
 export type ActiveIndicators = IndicatorConfig[];
 

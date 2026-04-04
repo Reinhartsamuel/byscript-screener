@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { getCandles, getBackendStatus, type CandleBar } from '@/lib/api';
 import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
 import type { SignalMarker } from '@/components/CandleChart';
-import { IndicatorPanel } from '@/components/IndicatorPanel';
+import { IndicatorModal } from '@/components/IndicatorModal';
 
 // Lazy-load chart — browser-only (no SSR)
 const CandleChart = dynamic(
@@ -58,37 +58,24 @@ function ChartSkeleton() {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ChartPage() {
-  const [symbol,     setSymbol]     = useState('BTCUSDT');
-  const [timeframe,  setTimeframe]  = useState('1h');
-  const [candles,    setCandles]    = useState<CandleBar[]>([]);
-  const [signals,    setSignals]    = useState<SignalMarker[]>([]);
-  const [loading,    setLoading]    = useState(true);
-  const [error,      setError]      = useState<string | null>(null);
+  const [symbol,      setSymbol]      = useState('BTCUSDT');
+  const [timeframe,   setTimeframe]   = useState('1h');
+  const [candles,     setCandles]     = useState<CandleBar[]>([]);
+  const [signals,     setSignals]     = useState<SignalMarker[]>([]);
+  const [loading,     setLoading]     = useState(true);
+  const [error,       setError]       = useState<string | null>(null);
   const [indicators,  setIndicators]  = useState<ActiveIndicators>([]);
-  const [panelOpen,   setPanelOpen]   = useState(false);
+  const [modalOpen,   setModalOpen]   = useState(false);
+  const [pickerOpen,  setPickerOpen]  = useState(false);
   const [timezone,    setTimezone]    = useState('UTC');
   const [fitTrigger,  setFitTrigger]  = useState(0);
 
-  const indicatorWrapperRef = useRef<HTMLDivElement>(null);
-  const pickerWrapperRef    = useRef<HTMLDivElement>(null);
-  const [pickerOpen,  setPickerOpen]  = useState(false);
+  const pickerWrapperRef = useRef<HTMLDivElement>(null);
 
   const lastCandle = candles[candles.length - 1];
   const ticker     = symbol.replace('USDT', '');
   const lastPrice  = lastCandle?.close ?? 0;
   const priceUp    = lastCandle ? lastCandle.close >= lastCandle.open : true;
-
-  // Close indicator panel on outside click
-  useEffect(() => {
-    if (!panelOpen) return;
-    function handler(e: MouseEvent) {
-      if (!indicatorWrapperRef.current?.contains(e.target as Node)) {
-        setPanelOpen(false);
-      }
-    }
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [panelOpen]);
 
   // Close asset picker on outside click or Escape
   useEffect(() => {
@@ -142,11 +129,17 @@ export default function ChartPage() {
   const emaEntries = indicators.filter(
     (i): i is Extract<IndicatorConfig, { type: 'ema' }> => i.type === 'ema',
   );
+  const smaEntries = indicators.filter(
+    (i): i is Extract<IndicatorConfig, { type: 'sma' }> => i.type === 'sma',
+  );
+  const wmaEntries = indicators.filter(
+    (i): i is Extract<IndicatorConfig, { type: 'wma' }> => i.type === 'wma',
+  );
   const hasVolume = indicators.some((i) => i.type === 'volume');
   const rsiEntry  = indicators.find(
     (i): i is Extract<IndicatorConfig, { type: 'rsi' }> => i.type === 'rsi',
   );
-  const bbEntry   = indicators.find(
+  const bbEntry = indicators.find(
     (i): i is Extract<IndicatorConfig, { type: 'bb' }> => i.type === 'bb',
   );
 
@@ -166,10 +159,12 @@ export default function ChartPage() {
                 : 'text-[var(--text)] hover:bg-white/5'
             }`}
           >
-            {/* colored dot for active pair */}
             <span className={`w-2 h-2 rounded-full shrink-0 ${PAIRS.find((p) => p.symbol === symbol)?.dot ?? 'bg-slate-400'}`} />
             {PAIRS.find((p) => p.symbol === symbol)?.label ?? symbol}
-            <svg className={`w-3 h-3 text-[var(--text-muted)] transition-transform ${pickerOpen ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <svg
+              className={`w-3 h-3 text-[var(--text-muted)] transition-transform ${pickerOpen ? 'rotate-180' : ''}`}
+              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+            >
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </button>
@@ -236,7 +231,7 @@ export default function ChartPage() {
           ))}
         </select>
 
-        {/* Fit to screen button */}
+        {/* Fit to screen */}
         <button
           onClick={() => setFitTrigger((n) => n + 1)}
           title="Fit all data to screen"
@@ -247,35 +242,27 @@ export default function ChartPage() {
           </svg>
         </button>
 
-        {/* Indicators button */}
-        <div ref={indicatorWrapperRef} className="relative">
-          <button
-            onClick={() => setPanelOpen((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-              panelOpen || indicators.length > 0
-                ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/40'
-                : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 border border-transparent'
-            }`}
-          >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" />
-              <line x1="6" y1="20" x2="6" y2="14" />
-            </svg>
-            Indicators
-            {indicators.length > 0 && (
-              <span className="ml-0.5 px-1 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] leading-none">
-                {indicators.length}
-              </span>
-            )}
-          </button>
-
-          {panelOpen && (
-            <IndicatorPanel
-              indicators={indicators}
-              onChange={setIndicators}
-            />
+        {/* Indicators — opens modal */}
+        <button
+          onClick={() => setModalOpen(true)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+            indicators.length > 0
+              ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/40'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 border border-transparent'
+          }`}
+        >
+          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <line x1="18" y1="20" x2="18" y2="10" />
+            <line x1="12" y1="20" x2="12" y2="4" />
+            <line x1="6"  y1="20" x2="6"  y2="14" />
+          </svg>
+          Indicators
+          {indicators.length > 0 && (
+            <span className="ml-0.5 px-1 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] leading-none">
+              {indicators.length}
+            </span>
           )}
-        </div>
+        </button>
 
         {/* Live price */}
         {lastCandle && (
@@ -293,6 +280,18 @@ export default function ChartPage() {
             <span key={e.id} className="flex items-center gap-1.5">
               <span className="w-4 h-0.5 inline-block rounded" style={{ background: e.color }} />
               EMA {e.period}
+            </span>
+          ))}
+          {smaEntries.map((e) => (
+            <span key={e.id} className="flex items-center gap-1.5">
+              <span className="w-4 h-0.5 inline-block rounded" style={{ background: e.color }} />
+              SMA {e.period}
+            </span>
+          ))}
+          {wmaEntries.map((e) => (
+            <span key={e.id} className="flex items-center gap-1.5">
+              <span className="w-4 h-0.5 inline-block rounded" style={{ background: e.color }} />
+              WMA {e.period}
             </span>
           ))}
           {hasVolume && (
@@ -374,6 +373,14 @@ export default function ChartPage() {
           </div>
         )}
       </div>
+
+      {/* ── Indicator modal (portal-style, renders over everything) ──────── */}
+      <IndicatorModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        indicators={indicators}
+        onChange={setIndicators}
+      />
     </div>
   );
 }
