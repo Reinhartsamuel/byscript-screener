@@ -105,7 +105,7 @@ async function recoverSymbol(symbol: string): Promise<void> {
 
   if (candles.length === 0) return;
 
-  await bulkInsertCandles1m(candles);
+  await bulkInsertCandles1m(candles, 'binance', 'crypto', 'futures');
   logger.info(
     `[GapRecovery] ${symbol}: filled ${candles.length} candle(s) (gap: ${Math.round(gapMinutes)}m)`,
   );

@@ -236,7 +236,7 @@ export class BinanceMultiFeed {
       logger.info(`[BinanceMultiFeed] Inserting closed candle: ${candle.symbol} ${candle.closeTime}`);
 
       // 4. Persist — log success or failure explicitly
-      insertCandle1m(candle, 'binance')
+      insertCandle1m(candle, 'binance', 'crypto', 'futures')
         .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
 

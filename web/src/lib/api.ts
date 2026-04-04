@@ -221,9 +221,11 @@ export async function getCandles(
   timeframe: string,
   limit      = 300,
   provider   = 'binance',
+  category   = 'crypto',
+  market     = 'futures',
 ): Promise<CandleBar[]> {
   const res = await fetch(
-    `/api/backend/candles/${provider}/${symbol}/${timeframe}?limit=${limit}`,
+    `/api/backend/candles/${category}/${provider}/${market}/${symbol}/${timeframe}?limit=${limit}`,
     { cache: 'no-store' },
   );
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
