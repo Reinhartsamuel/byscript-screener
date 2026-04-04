@@ -33,6 +33,27 @@ function makeTimeFormatter(timezone: string) {
   };
 }
 
+function makeTickMarkFormatter(timezone: string) {
+  return (time: import('lightweight-charts').UTCTimestamp): string => {
+    const d = new Date((time as number) * 1000);
+    // Show date when the tick crosses a day boundary, otherwise just HH:MM
+    const timeStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour:     '2-digit',
+      minute:   '2-digit',
+      hour12:   false,
+    }).format(d);
+    const dateStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      month:    'short',
+      day:      'numeric',
+    }).format(d);
+    // If it's midnight (00:00) in the selected timezone, show the date instead
+    if (timeStr === '00:00') return dateStr;
+    return timeStr;
+  };
+}
+
 export function CandleChart({
   candles,
   indicators,
@@ -88,9 +109,10 @@ export function CandleChart({
         },
         crosshair:  { mode: CrosshairMode.Normal },
         timeScale: {
-          timeVisible:    true,
-          secondsVisible: false,
-          borderColor:    '#1e293b',
+          timeVisible:       true,
+          secondsVisible:    false,
+          borderColor:       '#1e293b',
+          tickMarkFormatter: makeTickMarkFormatter(timezone),
         },
         rightPriceScale: { borderColor: '#1e293b' },
         localization: { timeFormatter: makeTimeFormatter(timezone) },
@@ -274,9 +296,10 @@ export function CandleChart({
 
   // ── Timezone: apply without recreating chart ────────────────────────────────
   useEffect(() => {
-    const fmt = { timeFormatter: makeTimeFormatter(timezone) };
-    chartRef.current?.applyOptions({ localization: fmt });
-    rsiChartRef.current?.applyOptions({ localization: fmt });
+    const localization      = { timeFormatter: makeTimeFormatter(timezone) };
+    const tickMarkFormatter = makeTickMarkFormatter(timezone);
+    chartRef.current?.applyOptions({ localization, timeScale: { tickMarkFormatter } });
+    rsiChartRef.current?.applyOptions({ localization, timeScale: { tickMarkFormatter } });
   }, [timezone]);
 
   // ── Manual fit trigger (toolbar "fit to screen" button) ────────────────────
