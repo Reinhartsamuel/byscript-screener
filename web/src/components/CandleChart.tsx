@@ -5,15 +5,18 @@ import type { CandleBar } from '@/lib/api';
 import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
 import { calcEma, calcRsi, calcBB } from '@/lib/indicators';
 
+// Type alias for the saved viewport range (avoids importing the branded Logical type at module level)
+type SavedRange = import('lightweight-charts').LogicalRange | null;
+
 interface Props {
-  candles:            CandleBar[];
-  indicators:         ActiveIndicators;
-  timezone?:          string;   // IANA timezone, e.g. 'UTC', 'Asia/Bangkok'
-  fitTrigger?:        number;   // increment to call fitContent() without recreating chart
-  onCrosshairMove?:   (candle: CandleBar | null) => void;
+  candles:           CandleBar[];
+  indicators:        ActiveIndicators;
+  timezone?:         string;   // IANA timezone, e.g. 'UTC', 'Asia/Jakarta'
+  fitTrigger?:       number;   // increment to call fitContent() without recreating chart
+  onCrosshairMove?:  (candle: CandleBar | null) => void;
 }
 
-type LWTime  = import('lightweight-charts').Time;
+type LWTime    = import('lightweight-charts').Time;
 type IChartApi = import('lightweight-charts').IChartApi;
 
 function makeTimeFormatter(timezone: string) {
@@ -33,19 +36,23 @@ function makeTimeFormatter(timezone: string) {
 export function CandleChart({
   candles,
   indicators,
-  timezone          = 'UTC',
-  fitTrigger        = 0,
+  timezone         = 'UTC',
+  fitTrigger       = 0,
   onCrosshairMove,
 }: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
+  const chartRef        = useRef<IChartApi | undefined>(undefined);
+  const rsiChartRef     = useRef<IChartApi | undefined>(undefined);
 
-  const chartRef    = useRef<IChartApi | undefined>(undefined);
-  const rsiChartRef = useRef<IChartApi | undefined>(undefined);
-
-  // Keep callback ref fresh so the chart's closure always calls the latest handler
+  // Keep callback ref fresh — avoids stale closures inside the chart subscription
   const crosshairCbRef = useRef(onCrosshairMove);
   crosshairCbRef.current = onCrosshairMove;
+
+  // Saved viewport range — restored after chart recreation so panning/zooming survives indicator changes
+  const savedRangeRef   = useRef<SavedRange>(null);
+  // Key of the last rendered candle dataset — detect symbol / timeframe switches
+  const lastCandleKeyRef = useRef<number>(0);
 
   const rsiActive = indicators.some((i) => i.type === 'rsi');
 
@@ -60,6 +67,15 @@ export function CandleChart({
 
       if (!containerRef.current) return;
 
+      // ── Detect dataset change (new symbol / timeframe) ────────────────────
+      const firstCandleTime = candles[0]?.openTime ?? 0;
+      const isNewDataset    = firstCandleTime !== lastCandleKeyRef.current;
+      if (isNewDataset) {
+        lastCandleKeyRef.current = firstCandleTime;
+        savedRangeRef.current    = null; // discard stale viewport from previous dataset
+      }
+
+      // ── Create chart ──────────────────────────────────────────────────────
       chartRef.current = createChart(containerRef.current, {
         layout: {
           background: { type: ColorType.Solid, color: '#0d0d14' },
@@ -148,8 +164,6 @@ export function CandleChart({
         }
       }
 
-      chart.timeScale().fitContent();
-
       // ── Crosshair move → lift hovered candle to parent ────────────────────
       chart.subscribeCrosshairMove((param) => {
         if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
@@ -193,8 +207,8 @@ export function CandleChart({
         rsiSeries.setData(filterNull(rsiVals, (v, i) => ({ time: times[i]!, value: v })));
         rsiSeries.createPriceLine({ price: 70, color: '#ef444488', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
         rsiSeries.createPriceLine({ price: 30, color: '#22c55e88', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
-        rsiChart.timeScale().fitContent();
 
+        // ── Sync main ↔ RSI time axes ────────────────────────────────────
         let syncing = false;
         chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
           if (syncing || !range) return;
@@ -208,6 +222,18 @@ export function CandleChart({
           chart.timeScale().setVisibleLogicalRange(range);
           syncing = false;
         });
+      }
+
+      // ── Viewport restore / initial fit ────────────────────────────────────
+      // Called AFTER RSI sync is wired up so RSI follows when range is restored.
+      if (savedRangeRef.current) {
+        // Indicator change on same dataset → restore user's previous viewport
+        chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+        // RSI range propagates automatically via subscribeVisibleLogicalRangeChange
+      } else {
+        // New dataset (or very first load) → fit everything into view once
+        chart.timeScale().fitContent();
+        if (rsiChartRef.current) rsiChartRef.current.timeScale().fitContent();
       }
 
       // ── Responsive resize ─────────────────────────────────────────────────
@@ -233,6 +259,10 @@ export function CandleChart({
     })();
 
     return () => {
+      // Save the current viewport before destroying the chart instance
+      const range = chartRef.current?.timeScale().getVisibleLogicalRange();
+      if (range) savedRangeRef.current = range;
+
       chartRef.current?.remove();
       chartRef.current = undefined;
       rsiChartRef.current?.remove();
@@ -249,7 +279,7 @@ export function CandleChart({
     rsiChartRef.current?.applyOptions({ localization: fmt });
   }, [timezone]);
 
-  // ── Fit trigger ────────────────────────────────────────────────────────────
+  // ── Manual fit trigger (toolbar "fit to screen" button) ────────────────────
   useEffect(() => {
     if (fitTrigger > 0) {
       chartRef.current?.timeScale().fitContent();

@@ -14,14 +14,84 @@ const CandleChart = dynamic(
 // ─── Config ───────────────────────────────────────────────────────────────────
 
 const TIMEZONES = [
-  { label: 'UTC',      value: 'UTC' },
-  { label: 'UTC+7',    value: 'Asia/Bangkok' },
-  { label: 'UTC+8',    value: 'Asia/Singapore' },
-  { label: 'UTC+9',    value: 'Asia/Tokyo' },
-  { label: 'UTC+5:30', value: 'Asia/Kolkata' },
-  { label: 'UTC+1',    value: 'Europe/London' },
-  { label: 'UTC-5',    value: 'America/New_York' },
-  { label: 'UTC-8',    value: 'America/Los_Angeles' },
+  { label: 'UTC',                            value: 'UTC' },
+  { label: '(UTC-10) Honolulu',              value: 'Pacific/Honolulu' },
+  { label: '(UTC-8) Anchorage',              value: 'America/Anchorage' },
+  { label: '(UTC-7) Los Angeles',            value: 'America/Los_Angeles' },
+  { label: '(UTC-7) Phoenix',                value: 'America/Phoenix' },
+  { label: '(UTC-7) Vancouver',              value: 'America/Vancouver' },
+  { label: '(UTC-6) Denver',                 value: 'America/Denver' },
+  { label: '(UTC-6) Mexico City',            value: 'America/Mexico_City' },
+  { label: '(UTC-5) Bogota',                 value: 'America/Bogota' },
+  { label: '(UTC-5) Chicago',                value: 'America/Chicago' },
+  { label: '(UTC-5) Lima',                   value: 'America/Lima' },
+  { label: '(UTC-4) Caracas',                value: 'America/Caracas' },
+  { label: '(UTC-4) New York',               value: 'America/New_York' },
+  { label: '(UTC-4) Toronto',                value: 'America/Toronto' },
+  { label: '(UTC-3) Buenos Aires',           value: 'America/Argentina/Buenos_Aires' },
+  { label: '(UTC-3) Halifax',                value: 'America/Halifax' },
+  { label: '(UTC-3) Santiago',               value: 'America/Santiago' },
+  { label: '(UTC-3) Sao Paulo',              value: 'America/Sao_Paulo' },
+  { label: '(UTC) Azores',                   value: 'Atlantic/Azores' },
+  { label: '(UTC) Reykjavik',                value: 'Atlantic/Reykjavik' },
+  { label: '(UTC+1) Casablanca',             value: 'Africa/Casablanca' },
+  { label: '(UTC+1) Dublin',                 value: 'Europe/Dublin' },
+  { label: '(UTC+1) Lagos',                  value: 'Africa/Lagos' },
+  { label: '(UTC+1) Lisbon',                 value: 'Europe/Lisbon' },
+  { label: '(UTC+1) London',                 value: 'Europe/London' },
+  { label: '(UTC+1) Tunis',                  value: 'Africa/Tunis' },
+  { label: '(UTC+2) Amsterdam',              value: 'Europe/Amsterdam' },
+  { label: '(UTC+2) Athens',                 value: 'Europe/Athens' },
+  { label: '(UTC+2) Berlin',                 value: 'Europe/Berlin' },
+  { label: '(UTC+2) Cairo',                  value: 'Africa/Cairo' },
+  { label: '(UTC+2) Helsinki',               value: 'Europe/Helsinki' },
+  { label: '(UTC+2) Jerusalem',              value: 'Asia/Jerusalem' },
+  { label: '(UTC+2) Johannesburg',           value: 'Africa/Johannesburg' },
+  { label: '(UTC+2) Paris',                  value: 'Europe/Paris' },
+  { label: '(UTC+2) Rome',                   value: 'Europe/Rome' },
+  { label: '(UTC+2) Stockholm',              value: 'Europe/Stockholm' },
+  { label: '(UTC+3) Baghdad',                value: 'Asia/Baghdad' },
+  { label: '(UTC+3) Istanbul',               value: 'Europe/Istanbul' },
+  { label: '(UTC+3) Kuwait',                 value: 'Asia/Kuwait' },
+  { label: '(UTC+3) Moscow',                 value: 'Europe/Moscow' },
+  { label: '(UTC+3) Nairobi',                value: 'Africa/Nairobi' },
+  { label: '(UTC+3) Riyadh',                 value: 'Asia/Riyadh' },
+  { label: '(UTC+4) Abu Dhabi',              value: 'Asia/Dubai' },
+  { label: '(UTC+4) Baku',                   value: 'Asia/Baku' },
+  { label: '(UTC+4) Dubai',                  value: 'Asia/Dubai' },
+  { label: '(UTC+4) Muscat',                 value: 'Asia/Muscat' },
+  { label: '(UTC+4:30) Kabul',               value: 'Asia/Kabul' },
+  { label: '(UTC+5) Islamabad',              value: 'Asia/Karachi' },
+  { label: '(UTC+5) Karachi',                value: 'Asia/Karachi' },
+  { label: '(UTC+5:30) Chennai',             value: 'Asia/Kolkata' },
+  { label: '(UTC+5:30) Mumbai',              value: 'Asia/Kolkata' },
+  { label: '(UTC+5:30) New Delhi',           value: 'Asia/Kolkata' },
+  { label: '(UTC+5:45) Kathmandu',           value: 'Asia/Kathmandu' },
+  { label: '(UTC+6) Almaty',                 value: 'Asia/Almaty' },
+  { label: '(UTC+6) Dhaka',                  value: 'Asia/Dhaka' },
+  { label: '(UTC+6:30) Yangon',              value: 'Asia/Yangon' },
+  { label: '(UTC+7) Bangkok',                value: 'Asia/Bangkok' },
+  { label: '(UTC+7) Hanoi',                  value: 'Asia/Bangkok' },
+  { label: '(UTC+7) Jakarta',                value: 'Asia/Jakarta' },
+  { label: '(UTC+8) Beijing',                value: 'Asia/Shanghai' },
+  { label: '(UTC+8) Chongqing',              value: 'Asia/Shanghai' },
+  { label: '(UTC+8) Hong Kong',              value: 'Asia/Hong_Kong' },
+  { label: '(UTC+8) Kuala Lumpur',           value: 'Asia/Kuala_Lumpur' },
+  { label: '(UTC+8) Perth',                  value: 'Australia/Perth' },
+  { label: '(UTC+8) Singapore',              value: 'Asia/Singapore' },
+  { label: '(UTC+8) Taipei',                 value: 'Asia/Taipei' },
+  { label: '(UTC+8) Ulaanbaatar',            value: 'Asia/Ulaanbaatar' },
+  { label: '(UTC+9) Osaka',                  value: 'Asia/Tokyo' },
+  { label: '(UTC+9) Seoul',                  value: 'Asia/Seoul' },
+  { label: '(UTC+9) Tokyo',                  value: 'Asia/Tokyo' },
+  { label: '(UTC+9:30) Adelaide',            value: 'Australia/Adelaide' },
+  { label: '(UTC+9:30) Darwin',              value: 'Australia/Darwin' },
+  { label: '(UTC+10) Brisbane',              value: 'Australia/Brisbane' },
+  { label: '(UTC+10) Canberra',              value: 'Australia/Sydney' },
+  { label: '(UTC+10) Melbourne',             value: 'Australia/Melbourne' },
+  { label: '(UTC+10) Sydney',                value: 'Australia/Sydney' },
+  { label: '(UTC+12) Auckland',              value: 'Pacific/Auckland' },
+  { label: '(UTC+12) Fiji',                  value: 'Pacific/Fiji' },
 ];
 
 const PAIRS = [
@@ -69,7 +139,12 @@ export default function ChartPage() {
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [timezone,   setTimezone]   = useState('UTC');
+  const [timezone,   setTimezone]   = useState<string>(() => {
+    // Detect browser timezone and match to IANA value in our list; fall back to UTC
+    if (typeof window === 'undefined') return 'UTC';
+    const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return TIMEZONES.find((tz) => tz.value === browserTz)?.value ?? 'UTC';
+  });
   const [fitTrigger,    setFitTrigger]    = useState(0);
   const [hoveredCandle, setHoveredCandle] = useState<CandleBar | null>(null);
 
@@ -197,7 +272,7 @@ export default function ChartPage() {
           className="px-2 py-1.5 rounded text-xs font-medium bg-transparent border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] focus:outline-none focus:border-indigo-500 cursor-pointer"
         >
           {TIMEZONES.map((tz) => (
-            <option key={tz.value} value={tz.value} className="bg-[#0d0d14]">
+            <option key={tz.label} value={tz.value} className="bg-[#0d0d14]">
               {tz.label}
             </option>
           ))}
