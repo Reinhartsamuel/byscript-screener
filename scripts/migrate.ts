@@ -18,7 +18,8 @@ const MIGRATIONS_DIR = path.resolve(process.cwd(), 'migrations');
 const MIGRATION_FILES = [
   '001_init.sql',
   '002_users_and_per_user.sql',
-  '003_timescaledb_candles.sql',
+  // '003_timescaledb_candles.sql', // disabled — CA tables not needed yet, saves ~400MB storage
+  '004_screener_refactor.sql',
 ];
 
 async function run(): Promise<void> {
