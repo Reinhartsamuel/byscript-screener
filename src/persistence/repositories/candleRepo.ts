@@ -21,14 +21,18 @@ import { logger } from '../../utils/logger';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface CandleRow {
-  symbol:     string;
-  open_time:  Date;
-  close_time: Date;
-  open:       string;   // NUMERIC comes back as string from pg
-  high:       string;
-  low:        string;
-  close:      string;
-  volume:     string;
+  symbol:                 string;
+  open_time:              Date;
+  close_time:             Date;
+  open:                   string;   // NUMERIC comes back as string from pg
+  high:                   string;
+  low:                    string;
+  close:                  string;
+  volume:                 string;
+  quote_volume:           string;
+  count:                  number;
+  taker_buy_volume:       string;
+  taker_buy_quote_volume: string;
 }
 
 /** Map timeframe string to the correct table / view name. */
@@ -53,28 +57,34 @@ export const TIMEFRAME_TABLE: Record<string, string> = {
 export async function insertCandle1m(candle: Candle): Promise<void> {
   if (!isPostgresEnabled()) return;
 
-  const openTime  = new Date(candle.openTime);
-  const closeTime = new Date(candle.closeTime);
-
   await query(
     `INSERT INTO candles_1m
-       (symbol, open_time, close_time, open, high, low, close, volume)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (symbol, open_time, close_time, open, high, low, close, volume,
+        quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (symbol, open_time) DO UPDATE SET
-       high       = GREATEST(candles_1m.high,  EXCLUDED.high),
-       low        = LEAST(candles_1m.low,       EXCLUDED.low),
-       close      = EXCLUDED.close,
-       volume     = EXCLUDED.volume,
-       close_time = EXCLUDED.close_time`,
+       high                   = GREATEST(candles_1m.high, EXCLUDED.high),
+       low                    = LEAST(candles_1m.low,     EXCLUDED.low),
+       close                  = EXCLUDED.close,
+       volume                 = EXCLUDED.volume,
+       quote_volume           = EXCLUDED.quote_volume,
+       count                  = EXCLUDED.count,
+       taker_buy_volume       = EXCLUDED.taker_buy_volume,
+       taker_buy_quote_volume = EXCLUDED.taker_buy_quote_volume,
+       close_time             = EXCLUDED.close_time`,
     [
       candle.symbol,
-      openTime,
-      closeTime,
+      new Date(candle.openTime),
+      new Date(candle.closeTime),
       candle.open,
       candle.high,
       candle.low,
       candle.close,
       candle.volume,
+      candle.quoteVolume,
+      candle.count,
+      candle.takerBuyVolume,
+      candle.takerBuyQuoteVolume,
     ],
   );
 }
@@ -86,18 +96,23 @@ export async function insertCandle1m(candle: Candle): Promise<void> {
 export async function bulkInsertCandles1m(candles: Candle[]): Promise<void> {
   if (!isPostgresEnabled() || candles.length === 0) return;
 
-  const symbols    = candles.map((c) => c.symbol);
-  const openTimes  = candles.map((c) => new Date(c.openTime));
-  const closeTimes = candles.map((c) => new Date(c.closeTime));
-  const opens      = candles.map((c) => c.open);
-  const highs      = candles.map((c) => c.high);
-  const lows       = candles.map((c) => c.low);
-  const closes     = candles.map((c) => c.close);
-  const volumes    = candles.map((c) => c.volume);
+  const symbols              = candles.map((c) => c.symbol);
+  const openTimes            = candles.map((c) => new Date(c.openTime));
+  const closeTimes           = candles.map((c) => new Date(c.closeTime));
+  const opens                = candles.map((c) => c.open);
+  const highs                = candles.map((c) => c.high);
+  const lows                 = candles.map((c) => c.low);
+  const closes               = candles.map((c) => c.close);
+  const volumes              = candles.map((c) => c.volume);
+  const quoteVolumes         = candles.map((c) => c.quoteVolume);
+  const counts               = candles.map((c) => c.count);
+  const takerBuyVolumes      = candles.map((c) => c.takerBuyVolume);
+  const takerBuyQuoteVolumes = candles.map((c) => c.takerBuyQuoteVolume);
 
   await query(
     `INSERT INTO candles_1m
-       (symbol, open_time, close_time, open, high, low, close, volume)
+       (symbol, open_time, close_time, open, high, low, close, volume,
+        quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
      SELECT * FROM unnest(
        $1::varchar[],
        $2::timestamptz[],
@@ -106,19 +121,71 @@ export async function bulkInsertCandles1m(candles: Candle[]): Promise<void> {
        $5::numeric[],
        $6::numeric[],
        $7::numeric[],
-       $8::numeric[]
+       $8::numeric[],
+       $9::numeric[],
+       $10::integer[],
+       $11::numeric[],
+       $12::numeric[]
      )
      ON CONFLICT (symbol, open_time) DO UPDATE SET
-       high       = GREATEST(candles_1m.high,  EXCLUDED.high),
-       low        = LEAST(candles_1m.low,       EXCLUDED.low),
-       close      = EXCLUDED.close,
-       volume     = EXCLUDED.volume,
-       close_time = EXCLUDED.close_time`,
-    [symbols, openTimes, closeTimes, opens, highs, lows, closes, volumes],
+       high                   = GREATEST(candles_1m.high, EXCLUDED.high),
+       low                    = LEAST(candles_1m.low,     EXCLUDED.low),
+       close                  = EXCLUDED.close,
+       volume                 = EXCLUDED.volume,
+       quote_volume           = EXCLUDED.quote_volume,
+       count                  = EXCLUDED.count,
+       taker_buy_volume       = EXCLUDED.taker_buy_volume,
+       taker_buy_quote_volume = EXCLUDED.taker_buy_quote_volume,
+       close_time             = EXCLUDED.close_time`,
+    [
+      symbols, openTimes, closeTimes, opens, highs, lows, closes, volumes,
+      quoteVolumes, counts, takerBuyVolumes, takerBuyQuoteVolumes,
+    ],
   );
 }
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
+
+export interface RawCandlePage {
+  total:  number;
+  rows:   CandleRow[];
+}
+
+/**
+ * Paginated fetch of raw 1m candles for a symbol.
+ * Ordered newest → oldest (open_time DESC) to match CSV export convention.
+ * page is 1-indexed.
+ */
+export async function getRawCandles1m(
+  symbol: string,
+  limit:  number,
+  page:   number,
+): Promise<RawCandlePage> {
+  if (!isPostgresEnabled()) return { total: 0, rows: [] };
+
+  const offset = (page - 1) * limit;
+
+  const [countRows, dataRows] = await Promise.all([
+    query<{ total: string }>(
+      `SELECT COUNT(*) AS total FROM candles_1m WHERE symbol = $1`,
+      [symbol],
+    ),
+    query<CandleRow>(
+      `SELECT symbol, open_time, close_time, open, high, low, close, volume,
+              quote_volume, count, taker_buy_volume, taker_buy_quote_volume
+       FROM candles_1m
+       WHERE symbol = $1
+       ORDER BY open_time DESC
+       LIMIT $2 OFFSET $3`,
+      [symbol, limit, offset],
+    ),
+  ]);
+
+  return {
+    total: parseInt(countRows[0]?.total ?? '0', 10),
+    rows:  dataRows,
+  };
+}
 
 /**
  * Fetch the last `limit` closed candles for a symbol + timeframe.

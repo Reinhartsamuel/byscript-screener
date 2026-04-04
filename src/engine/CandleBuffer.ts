@@ -94,16 +94,20 @@ export class CandleBuffer {
       if ((candle.closeTime + 1) % tfMs === 0) {
         const b = this.buckets.get(tf)!;
         results.push([tf, {
-          symbol:    this.symbol,
-          interval:  tf,
-          openTime:  b.openTime,
-          closeTime: candle.closeTime,
-          open:      b.open,
-          high:      b.high,
-          low:       b.low,
-          close:     b.close,
-          volume:    b.volume,
-          isClosed:  true,
+          symbol:              this.symbol,
+          interval:            tf,
+          openTime:            b.openTime,
+          closeTime:           candle.closeTime,
+          open:                b.open,
+          high:                b.high,
+          low:                 b.low,
+          close:               b.close,
+          volume:              b.volume,
+          quoteVolume:         0,
+          count:               0,
+          takerBuyVolume:      0,
+          takerBuyQuoteVolume: 0,
+          isClosed:            true,
         }]);
         this.buckets.set(tf, null); // reset for next period
       }

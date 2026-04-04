@@ -113,16 +113,20 @@ export class HistoricalFeed {
           throw new Error(`Invalid timestamp on CSV row ${rowIndex + 2}: "${tsRaw}"`);
         }
         return {
-          symbol:    this.opts.symbol,
-          interval:  this.opts.interval,
+          symbol:              this.opts.symbol,
+          interval:            this.opts.interval,
           openTime,
-          closeTime: openTime + 60_000 - 1, // assumes 1m candles
-          open:      parseFloat((cols[idxOpen]  ?? '0').trim()),
-          high:      parseFloat((cols[idxHigh]  ?? '0').trim()),
-          low:       parseFloat((cols[idxLow]   ?? '0').trim()),
-          close:     parseFloat((cols[idxClose] ?? '0').trim()),
-          volume:    parseFloat((cols[idxVol]   ?? '0').trim()),
-          isClosed:  true,
+          closeTime:           openTime + 60_000 - 1, // assumes 1m candles
+          open:                parseFloat((cols[idxOpen]  ?? '0').trim()),
+          high:                parseFloat((cols[idxHigh]  ?? '0').trim()),
+          low:                 parseFloat((cols[idxLow]   ?? '0').trim()),
+          close:               parseFloat((cols[idxClose] ?? '0').trim()),
+          volume:              parseFloat((cols[idxVol]   ?? '0').trim()),
+          quoteVolume:         0,
+          count:               0,
+          takerBuyVolume:      0,
+          takerBuyQuoteVolume: 0,
+          isClosed:            true,
         };
       });
   }
@@ -140,10 +144,14 @@ export class HistoricalFeed {
         closeTime: openTime + 60_000 - 1,
         open:      Number(row['open']),
         high:      Number(row['high']),
-        low:       Number(row['low']),
-        close:     Number(row['close']),
-        volume:    Number(row['volume']),
-        isClosed:  true,
+        low:                 Number(row['low']),
+        close:               Number(row['close']),
+        volume:              Number(row['volume']),
+        quoteVolume:         0,
+        count:               0,
+        takerBuyVolume:      0,
+        takerBuyQuoteVolume: 0,
+        isClosed:            true,
       };
     });
   }

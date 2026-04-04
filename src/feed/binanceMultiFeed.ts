@@ -20,16 +20,20 @@ interface BinanceCombinedMessage {
   data: {
     e: string;
     k: {
-      t: number;
-      T: number;
-      s: string;
-      i: string;
-      o: string;
-      c: string;
-      h: string;
-      l: string;
-      v: string;
-      x: boolean;
+      t: number;   // open time
+      T: number;   // close time
+      s: string;   // symbol
+      i: string;   // interval
+      o: string;   // open
+      c: string;   // close
+      h: string;   // high
+      l: string;   // low
+      v: string;   // volume (base asset)
+      q: string;   // quote asset volume
+      n: number;   // number of trades
+      V: string;   // taker buy base asset volume
+      Q: string;   // taker buy quote asset volume
+      x: boolean;  // is kline closed
     };
   };
 }
@@ -184,16 +188,20 @@ export class BinanceMultiFeed {
       if (!handlers?.length) return;
 
       const candle: Candle = {
-        symbol:    msg.data.k.s,
-        interval:  msg.data.k.i,
-        openTime:  msg.data.k.t,
-        closeTime: msg.data.k.T,
-        open:      parseFloat(msg.data.k.o),
-        high:      parseFloat(msg.data.k.h),
-        low:       parseFloat(msg.data.k.l),
-        close:     parseFloat(msg.data.k.c),
-        volume:    parseFloat(msg.data.k.v),
-        isClosed:  true,
+        symbol:              msg.data.k.s,
+        interval:            msg.data.k.i,
+        openTime:            msg.data.k.t,
+        closeTime:           msg.data.k.T,
+        open:                parseFloat(msg.data.k.o),
+        high:                parseFloat(msg.data.k.h),
+        low:                 parseFloat(msg.data.k.l),
+        close:               parseFloat(msg.data.k.c),
+        volume:              parseFloat(msg.data.k.v),
+        quoteVolume:         parseFloat(msg.data.k.q),
+        count:               msg.data.k.n,
+        takerBuyVolume:      parseFloat(msg.data.k.V),
+        takerBuyQuoteVolume: parseFloat(msg.data.k.Q),
+        isClosed:            true,
       };
 
       // Persist to TimescaleDB — non-fatal fire-and-forget

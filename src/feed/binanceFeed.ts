@@ -96,16 +96,20 @@ export class BinanceFeed {
       if (msg.e !== 'kline' || !msg.k.x) return; // only closed candles
 
       const candle: Candle = {
-        symbol: msg.k.s,
-        interval: msg.k.i,
-        openTime: msg.k.t,
-        closeTime: msg.k.T,
-        open: parseFloat(msg.k.o),
-        high: parseFloat(msg.k.h),
-        low: parseFloat(msg.k.l),
-        close: parseFloat(msg.k.c),
-        volume: parseFloat(msg.k.v),
-        isClosed: true,
+        symbol:              msg.k.s,
+        interval:            msg.k.i,
+        openTime:            msg.k.t,
+        closeTime:           msg.k.T,
+        open:                parseFloat(msg.k.o),
+        high:                parseFloat(msg.k.h),
+        low:                 parseFloat(msg.k.l),
+        close:               parseFloat(msg.k.c),
+        volume:              parseFloat(msg.k.v),
+        quoteVolume:         parseFloat(msg.k.q),
+        count:               msg.k.n,
+        takerBuyVolume:      parseFloat(msg.k.V),
+        takerBuyQuoteVolume: parseFloat(msg.k.Q),
+        isClosed:            true,
       };
 
       this.onCandleClosed(candle).catch((err: unknown) => {
@@ -144,13 +148,17 @@ function rowToCandle(row: BinanceKlineRow, symbol: string, interval: string): Ca
   return {
     symbol,
     interval,
-    openTime: row[0],
-    closeTime: row[6],
-    open: parseFloat(row[1]),
-    high: parseFloat(row[2]),
-    low: parseFloat(row[3]),
-    close: parseFloat(row[4]),
-    volume: parseFloat(row[5]),
-    isClosed: true,
+    openTime:            row[0],
+    closeTime:           row[6],
+    open:                parseFloat(row[1]),
+    high:                parseFloat(row[2]),
+    low:                 parseFloat(row[3]),
+    close:               parseFloat(row[4]),
+    volume:              parseFloat(row[5]),
+    quoteVolume:         parseFloat(row[7]),
+    count:               row[8],
+    takerBuyVolume:      parseFloat(row[9]),
+    takerBuyQuoteVolume: parseFloat(row[10]),
+    isClosed:            true,
   };
 }

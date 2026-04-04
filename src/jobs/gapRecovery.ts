@@ -88,15 +88,19 @@ async function recoverSymbol(symbol: string): Promise<void> {
     .filter((k) => k[6] < cutoff)  // closeTime < now - 60s → closed candle
     .map((k): Candle => ({
       symbol,
-      interval:  '1m',
-      openTime:  k[0],
-      closeTime: k[6],
-      open:      parseFloat(k[1]),
-      high:      parseFloat(k[2]),
-      low:       parseFloat(k[3]),
-      close:     parseFloat(k[4]),
-      volume:    parseFloat(k[5]),
-      isClosed:  true,
+      interval:            '1m',
+      openTime:            k[0],
+      closeTime:           k[6],
+      open:                parseFloat(k[1]),
+      high:                parseFloat(k[2]),
+      low:                 parseFloat(k[3]),
+      close:               parseFloat(k[4]),
+      volume:              parseFloat(k[5]),
+      quoteVolume:         parseFloat(k[7]),
+      count:               k[8],
+      takerBuyVolume:      parseFloat(k[9]),
+      takerBuyQuoteVolume: parseFloat(k[10]),
+      isClosed:            true,
     }));
 
   if (candles.length === 0) return;
