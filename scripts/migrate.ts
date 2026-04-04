@@ -1,7 +1,8 @@
 /**
  * Database migration runner.
  * Runs all SQL migration files in order using the pg client.
- * Does NOT require psql to be installed.
+ * Tracks applied migrations in a `schema_migrations` table — already-applied
+ * files are skipped on subsequent runs, making the runner fully idempotent.
  *
  * Usage:
  *   npx ts-node --transpile-only scripts/migrate.ts
@@ -32,14 +33,33 @@ async function run(): Promise<void> {
   const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 10_000 });
 
   try {
-    // Ensure TimescaleDB extension exists before migration 003
-    // (No-op on plain Postgres if extension is not installed — migration 003
-    //  will fail gracefully and show a clear error in that case.)
+    // ── Ensure tracking table exists ──────────────────────────────────────────
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        filename   VARCHAR(255) PRIMARY KEY,
+        applied_at TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+      )
+    `);
+    console.log('✅  schema_migrations table ready');
+
+    // ── Load already-applied migrations ───────────────────────────────────────
+    const { rows } = await pool.query<{ filename: string }>(
+      'SELECT filename FROM schema_migrations',
+    );
+    const applied = new Set(rows.map((r) => r.filename));
+
+    // ── Ensure TimescaleDB extension exists before migration 003 ─────────────
     await pool.query(`CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE`).catch(() => {
       console.warn('⚠️  timescaledb extension not available — migration 003 will be skipped if it fails.');
     });
 
+    // ── Run each migration ────────────────────────────────────────────────────
     for (const file of MIGRATION_FILES) {
+      if (applied.has(file)) {
+        console.log(`⏭  ${file} already applied — skipping`);
+        continue;
+      }
+
       const filePath = path.join(MIGRATIONS_DIR, file);
       if (!fs.existsSync(filePath)) {
         console.warn(`⚠️  Migration file not found, skipping: ${file}`);
@@ -51,6 +71,11 @@ async function run(): Promise<void> {
 
       try {
         await pool.query(sql);
+        // Record as applied only after success
+        await pool.query(
+          'INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT DO NOTHING',
+          [file],
+        );
         console.log(`✅  ${file} done`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
