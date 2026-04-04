@@ -170,11 +170,13 @@ async function runLive(): Promise<void> {
         tlsSkipVerify: config.kraken.tlsSkipVerify,
       });
 
-  // ── Create scanner pool (merges config file + DB screener_configs) ──────────
-  const makeFeedFactory = (pair: (typeof pairs)[0]): FeedFactory =>
-    provider === 'binance'
-      ? (onCandleClosed) => (multiFeed as BinanceMultiFeed).getRoutedFeed(pair.symbol, onCandleClosed)
-      : (onCandleClosed) => (multiFeed as KrakenMultiFeed).getRoutedFeed(pair, onCandleClosed);
+  // ── Create engine / scanner pool (merges config file + DB screener_configs) ─
+  // Binance: AssetEngine per symbol — no makeFeedFactory needed (registered inside initPool).
+  // Kraken:  legacy Scanner per combo — makeFeedFactory still required.
+  const makeFeedFactory = provider === 'kraken'
+    ? (pair: (typeof pairs)[0]): FeedFactory =>
+        (onCandleClosed) => (multiFeed as KrakenMultiFeed).getRoutedFeed(pair, onCandleClosed)
+    : undefined;
 
   await initPool(pairs, multiFeed, makeFeedFactory);
 
