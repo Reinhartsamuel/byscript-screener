@@ -22,6 +22,7 @@ const MIGRATION_FILES = [
   // '003_timescaledb_candles.sql', // disabled — CA tables not needed yet, saves ~400MB storage
   '004_screener_refactor.sql',
   '005_candles_plain.sql',
+  '006_candles_add_columns.sql',
 ];
 
 async function run(): Promise<void> {

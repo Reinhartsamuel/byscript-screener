@@ -72,6 +72,9 @@ export class BinanceMultiFeed {
   /** symbol → handlers[] */
   private readonly registry = new Map<string, CandleClosedHandler[]>();
 
+  /** Track first candle received per symbol for startup confirmation */
+  private readonly firstCandle = new Set<string>();
+
   private ws:            WebSocket | null = null;
   private destroyed      = false;
   private reconnectDelay = RECONNECT_BASE_MS;
@@ -183,9 +186,7 @@ export class BinanceMultiFeed {
 
       if (msg.data?.e !== 'kline' || !msg.data.k.x) return;
 
-      const sym      = msg.data.k.s.toLowerCase();
-      const handlers = this.registry.get(sym);
-      if (!handlers?.length) return;
+      const sym = msg.data.k.s.toLowerCase();
 
       const candle: Candle = {
         symbol:              msg.data.k.s,
@@ -204,12 +205,25 @@ export class BinanceMultiFeed {
         isClosed:            true,
       };
 
-      // Persist to TimescaleDB — non-fatal fire-and-forget
+      // Log the first candle received per symbol to confirm pipeline is alive
+      if (!this.firstCandle.has(sym)) {
+        this.firstCandle.add(sym);
+        logger.info(
+          `[BinanceMultiFeed] First candle received: ${candle.symbol} ${candle.interval}` +
+          ` open=${candle.open} close=${candle.close}` +
+          ` t=${new Date(candle.openTime).toISOString()}`,
+        );
+      }
+
+      // Persist — non-fatal fire-and-forget; errors logged prominently
       insertCandle1m(candle).catch((err: unknown) => {
-        logger.warn('[BinanceMultiFeed] Failed to persist live candle:', err);
+        logger.error('[BinanceMultiFeed] ❌ Failed to persist candle to DB:', err instanceof Error ? err.message : err);
       });
 
       // Fan-out to all registered handlers for this symbol
+      const handlers = this.registry.get(sym);
+      if (!handlers?.length) return;
+
       for (const handler of handlers) {
         handler(candle).catch((err: unknown) => {
           logger.error(`[BinanceMultiFeed] Handler error for ${sym}:`, err);
