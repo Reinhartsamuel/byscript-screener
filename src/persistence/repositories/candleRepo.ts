@@ -15,7 +15,7 @@
  */
 
 import { query, isPostgresEnabled } from '../db';
-import { Candle } from '../../feed/types';
+import { AggregatedCandle, Candle } from '../../feed/types';
 import { logger } from '../../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -185,6 +185,112 @@ export async function getRawCandles1m(
     total: parseInt(countRows[0]?.total ?? '0', 10),
     rows:  dataRows,
   };
+}
+
+// ─── Aggregated candles (all timeframes derived from candles_1m) ──────────────
+
+/**
+ * Timeframe → bucket size in seconds.
+ * Used for epoch-based bucketing in getAggregatedCandles().
+ */
+const TIMEFRAME_SECONDS: Record<string, number> = {
+  '1m':  60,
+  '5m':  300,
+  '15m': 900,
+  '30m': 1_800,
+  '1h':  3_600,
+  '4h':  14_400,
+  '1d':  86_400,
+  '1w':  604_800,
+};
+
+export const VALID_AGG_TIMEFRAMES = Object.keys(TIMEFRAME_SECONDS);
+
+export interface AggregatedCandlePage {
+  total: number;
+  data:  AggregatedCandle[];
+}
+
+/**
+ * Aggregate candles_1m into any supported timeframe using plain SQL.
+ * Works on standard PostgreSQL — no TimescaleDB required.
+ *
+ * Bucket boundaries are epoch-aligned (UTC floor division), e.g.:
+ *   5m  → 00:00, 00:05, 00:10 …
+ *   4h  → 00:00, 04:00, 08:00 …
+ *
+ * open  = open of the first 1m candle in the bucket
+ * close = close of the last  1m candle in the bucket
+ * high  = MAX(high)  across all 1m candles in the bucket
+ * low   = MIN(low)   across all 1m candles in the bucket
+ * *_volume, count = SUM of all 1m candles in the bucket
+ */
+export async function getAggregatedCandles(
+  symbol:    string,
+  timeframe: string,
+  limit:     number,
+  offset:    number,
+): Promise<AggregatedCandlePage> {
+  if (!isPostgresEnabled()) return { total: 0, data: [] };
+
+  const bucketSecs = TIMEFRAME_SECONDS[timeframe];
+  if (!bucketSecs) throw new Error(`Unsupported timeframe: ${timeframe}`);
+
+  const sym = symbol.toUpperCase();
+
+  // Count distinct buckets for pagination
+  const countRows = await query<{ total: string }>(
+    `SELECT COUNT(*) AS total
+     FROM (
+       SELECT floor(extract(epoch from open_time) / $1)
+       FROM candles_1m
+       WHERE symbol = $2
+       GROUP BY 1
+     ) t`,
+    [bucketSecs, sym],
+  );
+  const total = parseInt(countRows[0]?.total ?? '0', 10);
+
+  if (total === 0) return { total: 0, data: [] };
+
+  // Aggregate OHLCV per bucket; JOIN back to get open (first candle) and close (last candle)
+  const dataRows = await query<AggregatedCandle>(
+    `WITH agg AS (
+       SELECT
+         to_timestamp(floor(extract(epoch from open_time) / $1) * $1) AS bucket,
+         MIN(open_time) AS first_time,
+         MAX(open_time) AS last_time,
+         MAX(high::numeric)                   AS high,
+         MIN(low::numeric)                    AS low,
+         SUM(volume::numeric)                 AS volume,
+         SUM(quote_volume::numeric)           AS quote_volume,
+         SUM(count)::text                     AS count,
+         SUM(taker_buy_volume::numeric)       AS taker_buy_volume,
+         SUM(taker_buy_quote_volume::numeric) AS taker_buy_quote_volume
+       FROM candles_1m
+       WHERE symbol = $2
+       GROUP BY 1
+     )
+     SELECT
+       agg.bucket,
+       fo.open::numeric  AS open,
+       agg.high,
+       agg.low,
+       lc.close::numeric AS close,
+       agg.volume,
+       agg.quote_volume,
+       agg.count,
+       agg.taker_buy_volume,
+       agg.taker_buy_quote_volume
+     FROM agg
+     JOIN candles_1m fo ON fo.symbol = $2 AND fo.open_time = agg.first_time
+     JOIN candles_1m lc ON lc.symbol = $2 AND lc.open_time = agg.last_time
+     ORDER BY agg.bucket DESC
+     LIMIT $3 OFFSET $4`,
+    [bucketSecs, sym, limit, offset],
+  );
+
+  return { total, data: dataRows };
 }
 
 /**

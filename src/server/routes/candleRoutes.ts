@@ -1,35 +1,27 @@
 import { Router, Request, Response } from 'express';
 import {
-  fetchCandles,
   getCandleCounts,
   getCandleInventory,
+  getAggregatedCandles,
   getRawCandles1m,
-  TIMEFRAME_TABLE,
+  VALID_AGG_TIMEFRAMES,
 } from '../../persistence/repositories/candleRepo';
 
 export const candleRouter = Router();
 
-const VALID_SYMBOLS    = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
-const VALID_TIMEFRAMES = new Set(Object.keys(TIMEFRAME_TABLE));
-const MAX_LIMIT        = 1000;
-const DEFAULT_LIMIT    = 200;
+const VALID_SYMBOLS     = new Set(['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
+const MAX_LIMIT         = 1000;
+const AGG_DEFAULT_LIMIT = 100;
 const RAW_DEFAULT_LIMIT = 100;
-const RAW_MAX_LIMIT     = 1000;
 
 /**
  * GET /candles/:symbol/raw?limit=100&page=1
  *
- * Returns paginated raw 1m candles ordered newest → oldest.
- * Response columns match the Binance CSV export format exactly.
+ * Paginated raw 1m candles, newest → oldest.
+ * Columns match Binance CSV export format exactly.
  *
- * Query params:
- *   limit — candles per page (default 100, max 1000)
- *   page  — 1-indexed page number (default 1)
- *
- * Example: GET /candles/BTCUSDT/raw?limit=100&page=2
- *
- * NOTE: This route MUST be registered before /:symbol/:timeframe so that
- * the literal segment "raw" is not captured as the timeframe parameter.
+ * NOTE: registered BEFORE /:symbol/:timeframe to prevent "raw" being
+ * captured as a timeframe parameter.
  */
 candleRouter.get('/:symbol/raw', async (req: Request, res: Response) => {
   const symbol = (req.params.symbol ?? '').toUpperCase();
@@ -42,7 +34,7 @@ candleRouter.get('/:symbol/raw', async (req: Request, res: Response) => {
   const limitRaw = parseInt(String(req.query.limit ?? RAW_DEFAULT_LIMIT), 10);
   const limit    = isNaN(limitRaw) || limitRaw < 1
     ? RAW_DEFAULT_LIMIT
-    : Math.min(limitRaw, RAW_MAX_LIMIT);
+    : Math.min(limitRaw, MAX_LIMIT);
 
   const pageRaw = parseInt(String(req.query.page ?? '1'), 10);
   const page    = isNaN(pageRaw) || pageRaw < 1 ? 1 : pageRaw;
@@ -71,15 +63,17 @@ candleRouter.get('/:symbol/raw', async (req: Request, res: Response) => {
 });
 
 /**
- * GET /candles/:symbol/:timeframe
+ * GET /candles/:symbol/:timeframe?limit=100&page=1
  *
- * Returns up to `limit` closed OHLCV candles, oldest → newest.
+ * Returns aggregated OHLCV candles derived from candles_1m via SQL bucketing.
+ * Supports all timeframes: 1m, 5m, 15m, 30m, 1h, 4h, 1d, 1w.
+ * No separate aggregate tables required.
  *
  * Query params:
- *   limit  — number of candles (default 200, max 1000)
- *   before — ISO timestamp; returns candles with open_time < before
+ *   limit — candles per page (default 100, max 1000)
+ *   page  — 1-indexed page number (default 1)
  *
- * Example: GET /candles/BTCUSDT/1h?limit=100
+ * Response ordered newest → oldest (bucket DESC).
  */
 candleRouter.get('/:symbol/:timeframe', async (req: Request, res: Response) => {
   const symbol    = (req.params.symbol ?? '').toUpperCase();
@@ -89,49 +83,52 @@ candleRouter.get('/:symbol/:timeframe', async (req: Request, res: Response) => {
     res.status(400).json({ error: `Unknown symbol: ${symbol}` });
     return;
   }
-  if (!VALID_TIMEFRAMES.has(timeframe)) {
+  if (!VALID_AGG_TIMEFRAMES.includes(timeframe)) {
     res.status(400).json({
-      error: `Unknown timeframe: ${timeframe}`,
-      valid: [...VALID_TIMEFRAMES],
+      error: `Invalid timeframe. Use: ${VALID_AGG_TIMEFRAMES.join(', ')}`,
     });
     return;
   }
 
-  const limitRaw = parseInt(String(req.query.limit ?? DEFAULT_LIMIT), 10);
-  const limit    = isNaN(limitRaw) || limitRaw < 1 ? DEFAULT_LIMIT : Math.min(limitRaw, MAX_LIMIT);
+  const limitRaw = parseInt(String(req.query.limit ?? AGG_DEFAULT_LIMIT), 10);
+  const limit    = isNaN(limitRaw) || limitRaw < 1
+    ? AGG_DEFAULT_LIMIT
+    : Math.min(limitRaw, MAX_LIMIT);
 
-  let before: Date | undefined;
-  if (req.query.before) {
-    const parsed = new Date(String(req.query.before));
-    if (isNaN(parsed.getTime())) {
-      res.status(400).json({ error: 'Invalid `before` timestamp' });
-      return;
-    }
-    before = parsed;
+  const pageRaw = parseInt(String(req.query.page ?? '1'), 10);
+  const page    = isNaN(pageRaw) || pageRaw < 1 ? 1 : pageRaw;
+  const offset  = (page - 1) * limit;
+
+  try {
+    const { total, data } = await getAggregatedCandles(symbol, timeframe, limit, offset);
+    res.json({
+      symbol,
+      timeframe,
+      total,
+      page,
+      limit,
+      data: data.map((r) => ({
+        open_time:              new Date(r.bucket).getTime(),
+        open:                   r.open,
+        high:                   r.high,
+        low:                    r.low,
+        close:                  r.close,
+        volume:                 r.volume,
+        quote_volume:           r.quote_volume,
+        count:                  r.count,
+        taker_buy_volume:       r.taker_buy_volume,
+        taker_buy_quote_volume: r.taker_buy_quote_volume,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch aggregated candles' });
   }
-
-  const rows = await fetchCandles(symbol, timeframe, limit, before);
-
-  res.json({
-    symbol,
-    timeframe,
-    count: rows.length,
-    candles: rows.map((r) => ({
-      openTime:  new Date(r.open_time).getTime(),
-      closeTime: new Date(r.close_time).getTime(),
-      open:      parseFloat(r.open),
-      high:      parseFloat(r.high),
-      low:       parseFloat(r.low),
-      close:     parseFloat(r.close),
-      volume:    parseFloat(r.volume),
-    })),
-  });
 });
 
 /**
  * GET /candles/info
  *
- * Returns full candle inventory: count + oldest + newest per symbol per timeframe.
+ * Returns candle inventory: count + oldest + newest per symbol.
  */
 candleRouter.get('/info', async (_req: Request, res: Response) => {
   const [counts, inventory] = await Promise.all([getCandleCounts(), getCandleInventory()]);

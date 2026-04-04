@@ -70,6 +70,20 @@ export interface BinanceWsKlineMessage {
   };
 }
 
+/** One aggregated OHLCV candle returned by the aggregation query */
+export interface AggregatedCandle {
+  bucket:                 Date;
+  open:                   string;
+  high:                   string;
+  low:                    string;
+  close:                  string;
+  volume:                 string;
+  quote_volume:           string;
+  count:                  string;
+  taker_buy_volume:       string;
+  taker_buy_quote_volume: string;
+}
+
 export type SignalType = 'bullish_cross' | 'bearish_cross';
 
 export interface CrossSignal {
