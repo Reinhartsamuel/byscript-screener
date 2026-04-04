@@ -39,10 +39,17 @@ const CANDLE_LIMIT: Record<string, number> = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function formatPrice(price: number): string {
-  return price >= 100
-    ? price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    : price.toFixed(4);
+/** Format a price value with comma separators and 2 decimal places. */
+function fmt(v: number): string {
+  return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Format a volume value with K / M / B abbreviation. */
+function fmtVol(v: number): string {
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}B`;
+  if (v >= 1_000_000)     return `${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000)         return `${(v / 1_000).toFixed(2)}K`;
+  return v.toFixed(2);
 }
 
 function ChartSkeleton() {
@@ -63,7 +70,8 @@ export default function ChartPage() {
   const [error,      setError]      = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [timezone,   setTimezone]   = useState('UTC');
-  const [fitTrigger, setFitTrigger] = useState(0);
+  const [fitTrigger,    setFitTrigger]    = useState(0);
+  const [hoveredCandle, setHoveredCandle] = useState<CandleBar | null>(null);
 
   const pickerWrapperRef = useRef<HTMLDivElement>(null);
 
@@ -73,10 +81,9 @@ export default function ChartPage() {
   // Derive visible indicators — filtered by visibility map
   const visibleIndicators = indicators.filter((i) => visibility[i.id] !== false);
 
-  const lastCandle = candles[candles.length - 1];
-  const ticker     = symbol.replace('USDT', '');
-  const lastPrice  = lastCandle?.close ?? 0;
-  const priceUp    = lastCandle ? lastCandle.close >= lastCandle.open : true;
+  const lastCandle    = candles[candles.length - 1] ?? null;
+  // OHLCV display: prefer hovered candle; fall back to latest
+  const displayCandle = hoveredCandle ?? lastCandle;
 
   // Close asset picker on outside click or Escape
   useEffect(() => {
@@ -207,15 +214,41 @@ export default function ChartPage() {
           </svg>
         </button>
 
-        {/* Live price */}
-        {lastCandle && (
-          <div className="flex items-baseline gap-2">
-            <span className="text-sm font-semibold text-[var(--text)]">{ticker}/USDT</span>
-            <span className={`text-sm font-bold tabular-nums ${priceUp ? 'text-green-400' : 'text-red-400'}`}>
-              {formatPrice(lastPrice)}
-            </span>
-          </div>
-        )}
+        {/* OHLCV display */}
+        {displayCandle && (() => {
+          const { open, high, low, close, volume } = displayCandle;
+          const change  = close - open;
+          const changePct = open !== 0 ? (change / open) * 100 : 0;
+          const isUp    = close >= open;
+          const sign    = isUp ? '+' : '';
+          const clrC    = isUp ? 'text-green-400' : 'text-red-400';
+          const clrChg  = isUp ? 'text-green-400' : 'text-red-400';
+          return (
+            <div className="flex items-center gap-3 text-xs tabular-nums text-[var(--text)]">
+              <span>
+                <span className="text-[var(--text-muted)] mr-0.5">O</span>{fmt(open)}
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-0.5">H</span>
+                <span className="text-green-400">{fmt(high)}</span>
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-0.5">L</span>
+                <span className="text-red-400">{fmt(low)}</span>
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-0.5">C</span>
+                <span className={clrC}>{fmt(close)}</span>
+              </span>
+              <span>
+                <span className="text-[var(--text-muted)] mr-0.5">V</span>{fmtVol(volume)}
+              </span>
+              <span className={clrChg}>
+                {sign}{fmt(change)}&nbsp;({sign}{changePct.toFixed(2)}%)
+              </span>
+            </div>
+          );
+        })()}
 
         {/* Refresh — ml-auto to push right */}
         <button
@@ -258,6 +291,7 @@ export default function ChartPage() {
             indicators={visibleIndicators}
             timezone={timezone}
             fitTrigger={fitTrigger}
+            onCrosshairMove={setHoveredCandle}
           />
         )}
 

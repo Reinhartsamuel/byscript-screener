@@ -6,10 +6,11 @@ import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
 import { calcEma, calcRsi, calcBB } from '@/lib/indicators';
 
 interface Props {
-  candles:     CandleBar[];
-  indicators:  ActiveIndicators;
-  timezone?:   string;   // IANA timezone, e.g. 'UTC', 'Asia/Bangkok'
-  fitTrigger?: number;   // increment to call fitContent() without recreating chart
+  candles:            CandleBar[];
+  indicators:         ActiveIndicators;
+  timezone?:          string;   // IANA timezone, e.g. 'UTC', 'Asia/Bangkok'
+  fitTrigger?:        number;   // increment to call fitContent() without recreating chart
+  onCrosshairMove?:   (candle: CandleBar | null) => void;
 }
 
 type LWTime  = import('lightweight-charts').Time;
@@ -32,14 +33,19 @@ function makeTimeFormatter(timezone: string) {
 export function CandleChart({
   candles,
   indicators,
-  timezone   = 'UTC',
-  fitTrigger = 0,
+  timezone          = 'UTC',
+  fitTrigger        = 0,
+  onCrosshairMove,
 }: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
 
   const chartRef    = useRef<IChartApi | undefined>(undefined);
   const rsiChartRef = useRef<IChartApi | undefined>(undefined);
+
+  // Keep callback ref fresh so the chart's closure always calls the latest handler
+  const crosshairCbRef = useRef(onCrosshairMove);
+  crosshairCbRef.current = onCrosshairMove;
 
   const rsiActive = indicators.some((i) => i.type === 'rsi');
 
@@ -143,6 +149,17 @@ export function CandleChart({
       }
 
       chart.timeScale().fitContent();
+
+      // ── Crosshair move → lift hovered candle to parent ────────────────────
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+          crosshairCbRef.current?.(null);
+          return;
+        }
+        const timeS  = param.time as number;
+        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS) ?? null;
+        crosshairCbRef.current?.(candle);
+      });
 
       // ── RSI sub-pane ──────────────────────────────────────────────────────
       const rsiInd = indicators.find(
