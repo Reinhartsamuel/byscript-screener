@@ -50,32 +50,24 @@ export const TIMEFRAME_TABLE: Record<string, string> = {
 // ─── Write ────────────────────────────────────────────────────────────────────
 
 /**
- * Upsert a single closed 1m candle.
- * ON CONFLICT updates high/low/close/volume to handle reconnect re-bootstraps
- * where the same candle may arrive twice.
+ * Insert a single closed 1m candle.
+ * provider is required — must be explicitly passed by the caller (e.g. 'binance').
+ * ON CONFLICT DO NOTHING: duplicate candles (e.g. on reconnect) are silently skipped.
  */
-export async function insertCandle1m(candle: Candle): Promise<void> {
+export async function insertCandle1m(candle: Candle, provider: string): Promise<void> {
   if (!isPostgresEnabled()) return;
 
   await query(
     `INSERT INTO candles_1m
-       (symbol, open_time, close_time, open, high, low, close, volume,
+       (provider, symbol, open_time, close_time, open, high, low, close, volume,
         quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     ON CONFLICT (symbol, open_time) DO UPDATE SET
-       high                   = GREATEST(candles_1m.high, EXCLUDED.high),
-       low                    = LEAST(candles_1m.low,     EXCLUDED.low),
-       close                  = EXCLUDED.close,
-       volume                 = EXCLUDED.volume,
-       quote_volume           = EXCLUDED.quote_volume,
-       count                  = EXCLUDED.count,
-       taker_buy_volume       = EXCLUDED.taker_buy_volume,
-       taker_buy_quote_volume = EXCLUDED.taker_buy_quote_volume,
-       close_time             = EXCLUDED.close_time`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+     ON CONFLICT (provider, symbol, open_time) DO NOTHING`,
     [
-      candle.symbol,
-      new Date(candle.openTime),
-      new Date(candle.closeTime),
+      provider.toLowerCase(),
+      candle.symbol.toUpperCase(),
+      candle.openTime,
+      candle.closeTime,
       candle.open,
       candle.high,
       candle.low,
@@ -90,15 +82,18 @@ export async function insertCandle1m(candle: Candle): Promise<void> {
 }
 
 /**
- * Bulk upsert candles — used by backfill script for high-throughput ingestion.
- * Inserts up to `candles.length` rows in a single query using unnest().
+ * Bulk insert candles — used by gap recovery for high-throughput ingestion.
+ * provider defaults to 'binance' so existing callers need no changes.
+ * ON CONFLICT DO NOTHING: duplicates are silently skipped.
  */
-export async function bulkInsertCandles1m(candles: Candle[]): Promise<void> {
+export async function bulkInsertCandles1m(candles: Candle[], provider = 'binance'): Promise<void> {
   if (!isPostgresEnabled() || candles.length === 0) return;
 
-  const symbols              = candles.map((c) => c.symbol);
-  const openTimes            = candles.map((c) => new Date(c.openTime));
-  const closeTimes           = candles.map((c) => new Date(c.closeTime));
+  const prov                 = provider.toLowerCase();
+  const providers            = candles.map(() => prov);
+  const symbols              = candles.map((c) => c.symbol.toUpperCase());
+  const openTimes            = candles.map((c) => c.openTime);
+  const closeTimes           = candles.map((c) => c.closeTime);
   const opens                = candles.map((c) => c.open);
   const highs                = candles.map((c) => c.high);
   const lows                 = candles.map((c) => c.low);
@@ -111,34 +106,26 @@ export async function bulkInsertCandles1m(candles: Candle[]): Promise<void> {
 
   await query(
     `INSERT INTO candles_1m
-       (symbol, open_time, close_time, open, high, low, close, volume,
+       (provider, symbol, open_time, close_time, open, high, low, close, volume,
         quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
      SELECT * FROM unnest(
        $1::varchar[],
-       $2::timestamptz[],
-       $3::timestamptz[],
-       $4::numeric[],
+       $2::varchar[],
+       $3::bigint[],
+       $4::bigint[],
        $5::numeric[],
        $6::numeric[],
        $7::numeric[],
        $8::numeric[],
        $9::numeric[],
-       $10::integer[],
-       $11::numeric[],
-       $12::numeric[]
+       $10::numeric[],
+       $11::integer[],
+       $12::numeric[],
+       $13::numeric[]
      )
-     ON CONFLICT (symbol, open_time) DO UPDATE SET
-       high                   = GREATEST(candles_1m.high, EXCLUDED.high),
-       low                    = LEAST(candles_1m.low,     EXCLUDED.low),
-       close                  = EXCLUDED.close,
-       volume                 = EXCLUDED.volume,
-       quote_volume           = EXCLUDED.quote_volume,
-       count                  = EXCLUDED.count,
-       taker_buy_volume       = EXCLUDED.taker_buy_volume,
-       taker_buy_quote_volume = EXCLUDED.taker_buy_quote_volume,
-       close_time             = EXCLUDED.close_time`,
+     ON CONFLICT (provider, symbol, open_time) DO NOTHING`,
     [
-      symbols, openTimes, closeTimes, opens, highs, lows, closes, volumes,
+      providers, symbols, openTimes, closeTimes, opens, highs, lows, closes, volumes,
       quoteVolumes, counts, takerBuyVolumes, takerBuyQuoteVolumes,
     ],
   );
@@ -226,6 +213,7 @@ export interface AggregatedCandlePage {
  * *_volume, count = SUM of all 1m candles in the bucket
  */
 export async function getAggregatedCandles(
+  provider:  string,
   symbol:    string,
   timeframe: string,
   limit:     number,
@@ -236,58 +224,60 @@ export async function getAggregatedCandles(
   const bucketSecs = TIMEFRAME_SECONDS[timeframe];
   if (!bucketSecs) throw new Error(`Unsupported timeframe: ${timeframe}`);
 
-  const sym = symbol.toUpperCase();
+  const prov = provider.toLowerCase();
+  const sym  = symbol.toUpperCase();
 
-  // Count distinct buckets for pagination
+  // Count distinct buckets for pagination.
+  // open_time is BIGINT (epoch ms) — divide by 1000 to get seconds before bucketing.
   const countRows = await query<{ total: string }>(
     `SELECT COUNT(*) AS total
      FROM (
-       SELECT floor(extract(epoch from open_time) / $1)
+       SELECT floor(open_time / 1000.0 / $1)
        FROM candles_1m
-       WHERE symbol = $2
+       WHERE provider = $2 AND symbol = $3
        GROUP BY 1
      ) t`,
-    [bucketSecs, sym],
+    [bucketSecs, prov, sym],
   );
   const total = parseInt(countRows[0]?.total ?? '0', 10);
 
   if (total === 0) return { total: 0, data: [] };
 
-  // Aggregate OHLCV per bucket; JOIN back to get open (first candle) and close (last candle)
+  // Aggregate OHLCV per bucket; JOIN back to candles_1m to get open (first) and close (last).
   const dataRows = await query<AggregatedCandle>(
     `WITH agg AS (
        SELECT
-         to_timestamp(floor(extract(epoch from open_time) / $1) * $1) AS bucket,
+         to_timestamp(floor(open_time / 1000.0 / $1) * $1) AS bucket,
          MIN(open_time) AS first_time,
          MAX(open_time) AS last_time,
-         MAX(high::numeric)                   AS high,
-         MIN(low::numeric)                    AS low,
-         SUM(volume::numeric)                 AS volume,
-         SUM(quote_volume::numeric)           AS quote_volume,
-         SUM(count)::text                     AS count,
-         SUM(taker_buy_volume::numeric)       AS taker_buy_volume,
-         SUM(taker_buy_quote_volume::numeric) AS taker_buy_quote_volume
+         MAX(high)                    AS high,
+         MIN(low)                     AS low,
+         SUM(volume)                  AS volume,
+         SUM(quote_volume)            AS quote_volume,
+         SUM(count)::text             AS count,
+         SUM(taker_buy_volume)        AS taker_buy_volume,
+         SUM(taker_buy_quote_volume)  AS taker_buy_quote_volume
        FROM candles_1m
-       WHERE symbol = $2
+       WHERE provider = $2 AND symbol = $3
        GROUP BY 1
      )
      SELECT
        agg.bucket,
-       fo.open::numeric  AS open,
+       fo.open,
        agg.high,
        agg.low,
-       lc.close::numeric AS close,
+       lc.close,
        agg.volume,
        agg.quote_volume,
        agg.count,
        agg.taker_buy_volume,
        agg.taker_buy_quote_volume
      FROM agg
-     JOIN candles_1m fo ON fo.symbol = $2 AND fo.open_time = agg.first_time
-     JOIN candles_1m lc ON lc.symbol = $2 AND lc.open_time = agg.last_time
+     JOIN candles_1m fo ON fo.provider = $2 AND fo.symbol = $3 AND fo.open_time = agg.first_time
+     JOIN candles_1m lc ON lc.provider = $2 AND lc.symbol = $3 AND lc.open_time = agg.last_time
      ORDER BY agg.bucket DESC
-     LIMIT $3 OFFSET $4`,
-    [bucketSecs, sym, limit, offset],
+     LIMIT $4 OFFSET $5`,
+    [bucketSecs, prov, sym, limit, offset],
   );
 
   return { total, data: dataRows };

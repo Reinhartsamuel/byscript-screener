@@ -89,20 +89,21 @@ CREATE TABLE IF NOT EXISTS screener_telegram_deliveries (
 
 -- ─── Candles 1m ───────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS candles_1m (
-  symbol                  VARCHAR(20)    NOT NULL,
-  open_time               TIMESTAMPTZ    NOT NULL,
-  close_time              TIMESTAMPTZ    NOT NULL,
-  open                    NUMERIC(20, 8) NOT NULL,
-  high                    NUMERIC(20, 8) NOT NULL,
-  low                     NUMERIC(20, 8) NOT NULL,
-  close                   NUMERIC(20, 8) NOT NULL,
-  volume                  NUMERIC(28, 8) NOT NULL,
-  quote_volume            NUMERIC(28, 8) NOT NULL DEFAULT 0,
-  count                   INTEGER        NOT NULL DEFAULT 0,
-  taker_buy_volume        NUMERIC(28, 8) NOT NULL DEFAULT 0,
-  taker_buy_quote_volume  NUMERIC(28, 8) NOT NULL DEFAULT 0,
-  PRIMARY KEY (symbol, open_time)
+  provider               VARCHAR(20) NOT NULL,
+  symbol                 VARCHAR(20) NOT NULL,
+  open_time              BIGINT      NOT NULL,
+  close_time             BIGINT      NOT NULL,
+  open                   NUMERIC     NOT NULL,
+  high                   NUMERIC     NOT NULL,
+  low                    NUMERIC     NOT NULL,
+  close                  NUMERIC     NOT NULL,
+  volume                 NUMERIC     NOT NULL,
+  quote_volume           NUMERIC     NOT NULL,
+  count                  INTEGER     NOT NULL,
+  taker_buy_volume       NUMERIC     NOT NULL,
+  taker_buy_quote_volume NUMERIC     NOT NULL,
+  UNIQUE (provider, symbol, open_time)
 );
 
 CREATE INDEX IF NOT EXISTS idx_candles_1m_sym_time
-  ON candles_1m (symbol, open_time DESC);
+  ON candles_1m (provider, symbol, open_time DESC);

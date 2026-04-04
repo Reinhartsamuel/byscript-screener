@@ -16,6 +16,9 @@ async function run(): Promise<void> {
     const schemaPath = path.resolve(process.cwd(), 'migrations/schema.sql');
     const sql = fs.readFileSync(schemaPath, 'utf-8');
 
+    console.log('▶  Dropping candles_1m (live append-only data, safe to recreate)…');
+    await pool.query(`DROP TABLE IF EXISTS candles_1m CASCADE`);
+
     console.log('▶  Applying schema.sql…');
     await pool.query(sql);
     console.log('✅  Schema applied.');
