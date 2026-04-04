@@ -5,20 +5,14 @@ import type { CandleBar } from '@/lib/api';
 import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
 import { calcEma, calcRsi, calcBB } from '@/lib/indicators';
 
-export interface SignalMarker {
-  time: number; // epoch ms (openTime of the candle)
-  type: 'bullish_cross' | 'bearish_cross';
-}
-
 interface Props {
   candles:     CandleBar[];
   indicators:  ActiveIndicators;
-  signals?:    SignalMarker[];
   timezone?:   string;   // IANA timezone, e.g. 'UTC', 'Asia/Bangkok'
   fitTrigger?: number;   // increment to call fitContent() without recreating chart
 }
 
-type LWTime = import('lightweight-charts').Time;
+type LWTime  = import('lightweight-charts').Time;
 type IChartApi = import('lightweight-charts').IChartApi;
 
 function makeTimeFormatter(timezone: string) {
@@ -38,21 +32,18 @@ function makeTimeFormatter(timezone: string) {
 export function CandleChart({
   candles,
   indicators,
-  signals    = [],
   timezone   = 'UTC',
   fitTrigger = 0,
 }: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
 
-  // Component-level refs so secondary effects can access chart instances
-  // without triggering a full recreation.
   const chartRef    = useRef<IChartApi | undefined>(undefined);
   const rsiChartRef = useRef<IChartApi | undefined>(undefined);
 
   const rsiActive = indicators.some((i) => i.type === 'rsi');
 
-  // ── Main effect: create / destroy chart on data change ─────────────────────
+  // ── Main effect: create / destroy chart on data or indicator change ──────────
   useEffect(() => {
     if (!containerRef.current || candles.length === 0) return;
 
@@ -108,21 +99,6 @@ export function CandleChart({
           close: c.close,
         })),
       );
-
-      // ── Signal markers ────────────────────────────────────────────────────
-      if (signals.length > 0) {
-        const markers = signals
-          .map((s) => ({
-            time:     Math.floor(s.time / 1000) as LWTime,
-            position: s.type === 'bullish_cross' ? 'belowBar' : 'aboveBar',
-            color:    s.type === 'bullish_cross' ? '#22c55e' : '#ef4444',
-            shape:    s.type === 'bullish_cross' ? 'arrowUp'  : 'arrowDown',
-            text:     s.type === 'bullish_cross' ? 'Bull'     : 'Bear',
-          } as import('lightweight-charts').SeriesMarker<LWTime>))
-          .sort((a, b) => (a.time as number) - (b.time as number));
-
-        candleSeries.setMarkers(markers);
-      }
 
       // ── Overlay indicators ────────────────────────────────────────────────
       const closes = candles.map((c) => c.close);
@@ -247,7 +223,7 @@ export function CandleChart({
       roCleanup?.();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candles, indicators, signals]);
+  }, [candles, indicators]);
 
   // ── Timezone: apply without recreating chart ────────────────────────────────
   useEffect(() => {
@@ -256,7 +232,7 @@ export function CandleChart({
     rsiChartRef.current?.applyOptions({ localization: fmt });
   }, [timezone]);
 
-  // ── Fit trigger: reset view without recreating chart ───────────────────────
+  // ── Fit trigger ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (fitTrigger > 0) {
       chartRef.current?.timeScale().fitContent();

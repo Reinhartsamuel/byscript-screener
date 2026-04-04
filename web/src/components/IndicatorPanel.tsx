@@ -1,6 +1,4 @@
 'use client';
 
-// Replaced by IndicatorModal.tsx — kept as empty stub.
-export function IndicatorPanel() {
-  return null;
-}
+// Replaced by IndicatorModal + sidebar INDICATORS section.
+export function IndicatorPanel() { return null; }
