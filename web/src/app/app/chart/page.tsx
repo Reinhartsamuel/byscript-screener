@@ -26,10 +26,10 @@ const TIMEZONES = [
   { label: 'UTC-8',    value: 'America/Los_Angeles' },
 ];
 
-const SYMBOLS = [
-  { label: 'BTC', value: 'BTCUSDT' },
-  { label: 'ETH', value: 'ETHUSDT' },
-  { label: 'SOL', value: 'SOLUSDT' },
+const PAIRS = [
+  { symbol: 'BTCUSDT', label: 'BTC/USDT', name: 'Bitcoin',  dot: 'bg-amber-400'  },
+  { symbol: 'ETHUSDT', label: 'ETH/USDT', name: 'Ethereum', dot: 'bg-sky-400'    },
+  { symbol: 'SOLUSDT', label: 'SOL/USDT', name: 'Solana',   dot: 'bg-purple-400' },
 ];
 
 const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
@@ -70,6 +70,8 @@ export default function ChartPage() {
   const [fitTrigger,  setFitTrigger]  = useState(0);
 
   const indicatorWrapperRef = useRef<HTMLDivElement>(null);
+  const pickerWrapperRef    = useRef<HTMLDivElement>(null);
+  const [pickerOpen,  setPickerOpen]  = useState(false);
 
   const lastCandle = candles[candles.length - 1];
   const ticker     = symbol.replace('USDT', '');
@@ -87,6 +89,23 @@ export default function ChartPage() {
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [panelOpen]);
+
+  // Close asset picker on outside click or Escape
+  useEffect(() => {
+    if (!pickerOpen) return;
+    function onMouse(e: MouseEvent) {
+      if (!pickerWrapperRef.current?.contains(e.target as Node)) setPickerOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setPickerOpen(false);
+    }
+    document.addEventListener('mousedown', onMouse);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onMouse);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [pickerOpen]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,21 +156,50 @@ export default function ChartPage() {
       {/* ── Toolbar ──────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] shrink-0 flex-wrap">
 
-        {/* Symbol picker */}
-        <div className="flex gap-1">
-          {SYMBOLS.map((s) => (
-            <button
-              key={s.value}
-              onClick={() => setSymbol(s.value)}
-              className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
-                symbol === s.value
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
+        {/* Asset picker */}
+        <div ref={pickerWrapperRef} className="relative">
+          <button
+            onClick={() => setPickerOpen((v) => !v)}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
+              pickerOpen
+                ? 'bg-white/10 text-[var(--text)]'
+                : 'text-[var(--text)] hover:bg-white/5'
+            }`}
+          >
+            {/* colored dot for active pair */}
+            <span className={`w-2 h-2 rounded-full shrink-0 ${PAIRS.find((p) => p.symbol === symbol)?.dot ?? 'bg-slate-400'}`} />
+            {PAIRS.find((p) => p.symbol === symbol)?.label ?? symbol}
+            <svg className={`w-3 h-3 text-[var(--text-muted)] transition-transform ${pickerOpen ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+
+          {pickerOpen && (
+            <div className="absolute left-0 top-full mt-1 z-30 w-44 rounded-lg border border-[var(--border)] bg-[#111118] shadow-xl py-1">
+              {PAIRS.map((p) => (
+                <button
+                  key={p.symbol}
+                  onClick={() => { setSymbol(p.symbol); setPickerOpen(false); }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${
+                    symbol === p.symbol
+                      ? 'bg-indigo-600/20 text-[var(--text)]'
+                      : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${p.dot}`} />
+                  <div>
+                    <div className="text-xs font-semibold leading-tight">{p.label}</div>
+                    <div className="text-[10px] text-[var(--text-muted)] leading-tight">{p.name}</div>
+                  </div>
+                  {symbol === p.symbol && (
+                    <svg className="ml-auto w-3 h-3 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="w-px h-5 bg-[var(--border)]" />
