@@ -14,28 +14,36 @@ interface Feed {
   stop(): void;
 }
 
-/** Binance combined stream message wrapper */
-interface BinanceCombinedMessage {
-  stream: string;
-  data: {
-    e: string;
-    k: {
-      t: number;   // open time
-      T: number;   // close time
-      s: string;   // symbol
-      i: string;   // interval
-      o: string;   // open
-      c: string;   // close
-      h: string;   // high
-      l: string;   // low
-      v: string;   // volume (base asset)
-      q: string;   // quote asset volume
-      n: number;   // number of trades
-      V: string;   // taker buy base asset volume
-      Q: string;   // taker buy quote asset volume
-      x: boolean;  // is kline closed
-    };
+/** Kline payload — present at root level for single-stream, under .data for combined */
+interface BinanceKlineData {
+  e: string;
+  s: string;   // symbol
+  k: {
+    t: number;   // open time
+    T: number;   // close time
+    s: string;   // symbol
+    i: string;   // interval
+    o: string;   // open
+    c: string;   // close
+    h: string;   // high
+    l: string;   // low
+    v: string;   // volume (base asset)
+    q: string;   // quote asset volume
+    n: number;   // number of trades
+    V: string;   // taker buy base asset volume
+    Q: string;   // taker buy quote asset volume
+    x: boolean;  // is kline closed
   };
+}
+
+/** Combined stream envelope — wraps kline data under .data */
+interface BinanceCombinedMessage {
+  stream?: string;
+  data?:   BinanceKlineData;
+  // single-stream fields present at root level
+  e?: string;
+  s?: string;
+  k?: BinanceKlineData['k'];
 }
 
 interface MultiFeedOptions {
@@ -180,34 +188,37 @@ export class BinanceMultiFeed {
       // 1. Log every raw message received
       logger.info('[BinanceMultiFeed] WS message received');
 
-      let msg: BinanceCombinedMessage;
+      let envelope: BinanceCombinedMessage;
       try {
-        msg = JSON.parse(raw.toString()) as BinanceCombinedMessage;
+        envelope = JSON.parse(raw.toString()) as BinanceCombinedMessage;
       } catch {
         return;
       }
 
-      // 2. Log after parsing — event type, symbol, interval, isClosed
-      logger.info(`[BinanceMultiFeed] Parsed: ${msg.data?.k?.s ?? '?'} ${msg.data?.k?.i ?? '?'} closed=${msg.data?.k?.x ?? '?'}`);
+      // Unwrap: combined stream wraps payload under .data; single stream has it at root
+      const data: BinanceKlineData = (envelope.data ?? envelope) as BinanceKlineData;
 
-      if (msg.data?.e !== 'kline' || !msg.data.k.x) return;
+      // 2. Log after parsing — symbol, interval, isClosed
+      logger.info(`[BinanceMultiFeed] Parsed: ${data?.s} ${data?.k?.i} closed=${data?.k?.x}`);
 
-      const sym = msg.data.k.s.toLowerCase();
+      if (data?.e !== 'kline' || !data.k.x) return;
+
+      const sym = data.k.s.toLowerCase();
 
       const candle: Candle = {
-        symbol:              msg.data.k.s,
-        interval:            msg.data.k.i,
-        openTime:            msg.data.k.t,
-        closeTime:           msg.data.k.T,
-        open:                parseFloat(msg.data.k.o),
-        high:                parseFloat(msg.data.k.h),
-        low:                 parseFloat(msg.data.k.l),
-        close:               parseFloat(msg.data.k.c),
-        volume:              parseFloat(msg.data.k.v),
-        quoteVolume:         parseFloat(msg.data.k.q),
-        count:               msg.data.k.n,
-        takerBuyVolume:      parseFloat(msg.data.k.V),
-        takerBuyQuoteVolume: parseFloat(msg.data.k.Q),
+        symbol:              data.k.s,
+        interval:            data.k.i,
+        openTime:            data.k.t,
+        closeTime:           data.k.T,
+        open:                parseFloat(data.k.o),
+        high:                parseFloat(data.k.h),
+        low:                 parseFloat(data.k.l),
+        close:               parseFloat(data.k.c),
+        volume:              parseFloat(data.k.v),
+        quoteVolume:         parseFloat(data.k.q),
+        count:               data.k.n,
+        takerBuyVolume:      parseFloat(data.k.V),
+        takerBuyQuoteVolume: parseFloat(data.k.Q),
         isClosed:            true,
       };
 
