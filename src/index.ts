@@ -171,7 +171,7 @@ async function runLive(): Promise<void> {
   await startAll();
 
   // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
-  await multiFeed.start();
+  multiFeed.start();
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────
   const shutdown = async (signal: string): Promise<void> => {
