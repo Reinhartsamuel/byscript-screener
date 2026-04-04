@@ -211,25 +211,50 @@ export interface CandleInventoryRow {
   newest:    string | null;
 }
 
+/** @deprecated /candles/info endpoint removed — returns empty array */
 export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
-  const res = await fetch('/api/backend/candles/info', { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
-  const json = await res.json() as { inventory: CandleInventoryRow[] };
-  return json.inventory;
+  return [];
 }
 
 export async function getCandles(
   symbol:    string,
   timeframe: string,
   limit      = 300,
+  provider   = 'binance',
 ): Promise<CandleBar[]> {
   const res = await fetch(
-    `/api/backend/candles/${symbol}/${timeframe}?limit=${limit}`,
+    `/api/backend/candles/${provider}/${symbol}/${timeframe}?limit=${limit}`,
     { cache: 'no-store' },
   );
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
-  const json = await res.json() as { candles: CandleBar[] };
-  return json.candles;
+
+  const json = await res.json() as {
+    data: Array<{
+      open_time:              number;
+      open:                   string;
+      high:                   string;
+      low:                    string;
+      close:                  string;
+      volume:                 string;
+      quote_volume:           string;
+      count:                  string;
+      taker_buy_volume:       string;
+      taker_buy_quote_volume: string;
+    }>;
+  };
+
+  // Map backend response to CandleBar — sort ascending (oldest first for chart rendering)
+  return json.data
+    .map((d) => ({
+      openTime:  d.open_time,
+      closeTime: d.open_time + 59_999, // approximate close time
+      open:      parseFloat(d.open),
+      high:      parseFloat(d.high),
+      low:       parseFloat(d.low),
+      close:     parseFloat(d.close),
+      volume:    parseFloat(d.volume),
+    }))
+    .sort((a, b) => a.openTime - b.openTime);
 }
 
 export async function getBackendHealth(): Promise<{ status: string; ts: string }> {
