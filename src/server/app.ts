@@ -59,7 +59,7 @@ export const appStatus = {
 
 export function createApp(): express.Application {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '50mb' }));
 
   // ── CORS — allow frontend on any origin (Railway, Vercel, localhost) ──────
   app.use((_req: Request, res: Response, next) => {
