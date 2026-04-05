@@ -10,6 +10,13 @@ const nextConfig: NextConfig = {
   // Silence "multiple lockfiles" warning when nested inside the monorepo root
   outputFileTracingRoot: path.join(__dirname, '../'),
 
+  experimental: {
+    serverActions: {
+      // Raise the body-size cap for Server Actions (and Next.js request buffering)
+      bodySizeLimit: '50mb',
+    },
+  },
+
   async rewrites() {
     return [
       {
