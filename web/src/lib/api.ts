@@ -219,7 +219,7 @@ export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
 export async function getCandles(
   symbol:    string,
   timeframe: string,
-  limit      = 300,
+  limit      = 5000,
   provider   = 'binance',
   category   = 'crypto',
   market     = 'futures',

@@ -12,8 +12,8 @@ const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda'];
 const VALID_MARKETS    = ['spot', 'futures', 'margin', 'cfd'];
 const VALID_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
 
-const MAX_LIMIT        = 1000;
-const DEFAULT_LIMIT    = 100;
+const MAX_LIMIT        = 5000;
+const DEFAULT_LIMIT    = 5000;
 const IMPORT_BATCH_SIZE = 500;
 
 // ─── POST /candles/import ────────────────────────────────────────────────────
