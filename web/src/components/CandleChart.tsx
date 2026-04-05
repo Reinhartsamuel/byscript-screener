@@ -134,6 +134,7 @@ export function CandleChart({
 
       const times = candles.map((c) => Math.floor(c.openTime / 1000) as LWTime);
 
+      console.log('setting chart data:', candles.length, 'bars, first:', times[0], 'last:', times[times.length - 1]);
       candleSeries.setData(
         candles.map((c, i) => ({
           time:  times[i]!,

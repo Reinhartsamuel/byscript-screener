@@ -246,7 +246,7 @@ export async function getCandles(
   };
 
   // Map backend response to CandleBar — sort ascending (oldest first for chart rendering)
-  return json.data
+  const candles = json.data
     .map((d) => ({
       openTime:  d.open_time,
       closeTime: d.open_time + 59_999, // approximate close time
@@ -257,6 +257,8 @@ export async function getCandles(
       volume:    parseFloat(d.volume),
     }))
     .sort((a, b) => a.openTime - b.openTime);
+  console.log('getCandles result:', candles.length, 'first:', candles[0]?.openTime, 'last:', candles[candles.length - 1]?.openTime);
+  return candles;
 }
 
 export async function getBackendHealth(): Promise<{ status: string; ts: string }> {
