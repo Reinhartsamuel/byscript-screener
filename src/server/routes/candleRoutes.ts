@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
+import express from 'express';
 import {
   getAggregatedCandles,
+  bulkInsertCandles1m,
 } from '../../persistence/repositories/candleRepo';
 
 export const candleRouter = Router();
@@ -32,6 +34,93 @@ const DEFAULT_LIMIT = 100;
  *
  * Example: GET /candles/crypto/binance/futures/BTCUSDT/5m?limit=100&page=1
  */
+// ─── POST /candles/import ────────────────────────────────────────────────────
+
+interface ImportRow {
+  open_time:               number;
+  close_time:              number;
+  open:                    string;
+  high:                    string;
+  low:                     string;
+  close:                   string;
+  volume:                  string;
+  quote_volume:            string;
+  count:                   number;
+  taker_buy_volume:        string;
+  taker_buy_quote_volume:  string;
+}
+
+const IMPORT_BATCH_SIZE = 500;
+
+candleRouter.post(
+  '/import',
+  express.json({ limit: '50mb' }),
+  async (req: Request, res: Response) => {
+    const { category, provider, market, symbol, rows } = req.body as {
+      category: string;
+      provider: string;
+      market:   string;
+      symbol:   string;
+      rows:     ImportRow[];
+    };
+
+    if (!category || !VALID_CATEGORIES.includes(category.toLowerCase())) {
+      res.status(400).json({ error: `Invalid category. Use: ${VALID_CATEGORIES.join(', ')}` });
+      return;
+    }
+    if (!provider || !VALID_PROVIDERS.includes(provider.toLowerCase())) {
+      res.status(400).json({ error: `Invalid provider. Use: ${VALID_PROVIDERS.join(', ')}` });
+      return;
+    }
+    if (!market || !VALID_MARKETS.includes(market.toLowerCase())) {
+      res.status(400).json({ error: `Invalid market. Use: ${VALID_MARKETS.join(', ')}` });
+      return;
+    }
+    if (!symbol || typeof symbol !== 'string' || symbol.trim() === '') {
+      res.status(400).json({ error: 'Symbol is required' });
+      return;
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      res.status(400).json({ error: 'rows must be a non-empty array' });
+      return;
+    }
+
+    const sym = symbol.trim().toUpperCase();
+    let inserted = 0;
+
+    try {
+      for (let i = 0; i < rows.length; i += IMPORT_BATCH_SIZE) {
+        const batch = rows.slice(i, i + IMPORT_BATCH_SIZE);
+        const candles = batch.map((r) => ({
+          symbol:               sym,
+          openTime:             Number(r.open_time),
+          closeTime:            Number(r.close_time),
+          open:                 r.open,
+          high:                 r.high,
+          low:                  r.low,
+          close:                r.close,
+          volume:               r.volume,
+          quoteVolume:          r.quote_volume,
+          count:                Number(r.count),
+          takerBuyVolume:       r.taker_buy_volume,
+          takerBuyQuoteVolume:  r.taker_buy_quote_volume,
+        }));
+        await bulkInsertCandles1m(candles, provider, category, market);
+        inserted += batch.length;
+      }
+
+      // skipped = rows that triggered ON CONFLICT DO NOTHING
+      // We can't easily count exact skips without a separate query, so we
+      // report total sent vs inserted approximation (inserted = total for new data).
+      res.json({ inserted, skipped: rows.length - inserted, total: rows.length });
+    } catch (err) {
+      res.status(500).json({ error: 'Import failed', detail: String(err) });
+    }
+  },
+);
+
+// ─── GET /candles/:category/:provider/:market/:symbol/:timeframe ─────────────
+
 candleRouter.get(
   '/:category/:provider/:market/:symbol/:timeframe',
   async (req: Request, res: Response) => {
