@@ -102,10 +102,7 @@ const PAIRS = [
 
 const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
 
-const CANDLE_LIMIT: Record<string, number> = {
-  '1m': 300, '5m': 300, '15m': 200, '30m': 200,
-  '1h': 200, '4h': 200, '1d': 365, '1w': 104,
-};
+const CANDLE_LIMIT = 5000;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -200,7 +197,7 @@ export default function ChartPage() {
     setLoading(true);
     setError(null);
     try {
-      const bars = await getCandles(symbol, timeframe, CANDLE_LIMIT[timeframe] ?? 200);
+      const bars = await getCandles(symbol, timeframe, CANDLE_LIMIT);
       setCandles(bars);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load candles');
