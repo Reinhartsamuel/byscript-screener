@@ -12,7 +12,6 @@ const nextConfig: NextConfig = {
 
   experimental: {
     serverActions: {
-      // Raise the body-size cap for Server Actions (and Next.js request buffering)
       bodySizeLimit: '50mb',
     },
   },
