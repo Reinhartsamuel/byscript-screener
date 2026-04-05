@@ -93,6 +93,7 @@ candleRouter.post(
 
       res.json({ inserted, skipped: rows.length - inserted, total: rows.length });
     } catch (err) {
+      console.error('[import] error:', err);
       res.status(500).json({ error: 'Import failed', detail: String(err) });
     }
   },
