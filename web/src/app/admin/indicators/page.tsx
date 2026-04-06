@@ -212,6 +212,7 @@ export default function IndicatorsPage() {
         ...chartTheme(),
         width:  mainRef.current.clientWidth,
         height: mainRef.current.clientHeight,
+        timeScale: { ...chartTheme().timeScale, visible: isOscillator ? false : true },
       });
       mainChart.current = mc;
 
@@ -313,13 +314,32 @@ export default function IndicatorsPage() {
           seriesRefs.current.push(line);
         }
 
-        // Sync time scales
+        // Sync time scales (bidirectional scroll/zoom)
         mc.timeScale().subscribeVisibleLogicalRangeChange((range) => {
           if (range) oc.timeScale().setVisibleLogicalRange(range);
         });
         oc.timeScale().subscribeVisibleLogicalRangeChange((range) => {
           if (range) mc.timeScale().setVisibleLogicalRange(range);
         });
+
+        // Sync crosshair between charts
+        const oscFirstSeries = seriesRefs.current[0];
+        if (oscFirstSeries) {
+          mc.subscribeCrosshairMove((param) => {
+            if (param.time) {
+              oc.setCrosshairPosition(0, param.time, oscFirstSeries);
+            } else {
+              oc.clearCrosshairPosition();
+            }
+          });
+          oc.subscribeCrosshairMove((param) => {
+            if (param.time) {
+              mc.setCrosshairPosition(0, param.time, cs);
+            } else {
+              mc.clearCrosshairPosition();
+            }
+          });
+        }
       }
 
       mc.timeScale().fitContent();
@@ -537,13 +557,16 @@ export default function IndicatorsPage() {
       <div className="flex-1 flex flex-col gap-1 min-w-0">
         <div
           ref={mainRef}
-          style={{ flex: isOscillator ? '1 1 70%' : '1 1 100%' }}
+          style={{ flex: '1 1 0' }}
           className="rounded border border-[var(--border)] overflow-hidden"
         />
         {isOscillator && (
           <div
             ref={oscRef}
-            style={{ flex: '0 0 28%' }}
+            style={{
+              flexShrink: 0,
+              height: selectedType === 'macd' ? 200 : selectedType === 'stochastic' ? 160 : 180,
+            }}
             className="rounded border border-[var(--border)] overflow-hidden"
           />
         )}
