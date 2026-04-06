@@ -13,7 +13,7 @@ const ASSETS = [
   { value: 'SOLUSDT', label: 'SOL/USDT — Solana' },
 ];
 
-const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h'];
+const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
 interface ScreenerModalProps {
   open:         boolean;
@@ -36,7 +36,7 @@ export function CreateScreenerModal({
   const isEdit = Boolean(initialData);
 
   const [symbol,    setSymbol]    = useState('BTCUSDT');
-  const [timeframe, setTimeframe] = useState('1m');
+  const [timeframe, setTimeframe] = useState('1h');
   const [emaFast,   setEmaFast]   = useState('9');
   const [emaSlow,   setEmaSlow]   = useState('21');
   const [name,      setName]      = useState('');
@@ -48,7 +48,7 @@ export function CreateScreenerModal({
   useEffect(() => {
     if (open) {
       setSymbol(initialData?.symbol       ?? 'BTCUSDT');
-      setTimeframe(initialData?.timeframe ?? '1m');
+      setTimeframe(initialData?.timeframe ?? '1h');
       setEmaFast(String(initialData?.emaFast  ?? 9));
       setEmaSlow(String(initialData?.emaSlow  ?? 21));
       setName(initialData?.name ?? '');

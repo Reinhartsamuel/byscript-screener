@@ -106,6 +106,20 @@ export async function updateEnabled(
   );
 }
 
+/** Update the name of a screener. Validates userId to prevent cross-user mutation. */
+export async function updateName(
+  id: number,
+  userId: number,
+  name: string,
+): Promise<void> {
+  await query(
+    `UPDATE screener_configs
+     SET name = $1, updated_at = NOW()
+     WHERE id = $2 AND user_id = $3`,
+    [name.trim() || null, id, userId],
+  );
+}
+
 /** Delete a screener. Validates userId to prevent cross-user deletion. */
 export async function deleteById(id: number, userId: number): Promise<void> {
   await query(

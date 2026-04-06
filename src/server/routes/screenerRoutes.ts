@@ -72,13 +72,24 @@ router.patch('/:id', async (req: Request, res: Response) => {
     const id = parseInt(req.params['id'] ?? '', 10);
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid screener id' }); return; }
 
-    const { enabled } = req.body as { enabled?: boolean };
-    if (typeof enabled !== 'boolean') {
-      res.status(400).json({ error: 'enabled (boolean) is required' });
+    const { enabled, name } = req.body as { enabled?: boolean; name?: string };
+
+    if (enabled === undefined && name === undefined) {
+      res.status(400).json({ error: 'enabled or name is required' });
       return;
     }
 
-    await screenerConfigRepo.updateEnabled(id, req.user!.id, enabled);
+    if (enabled !== undefined) {
+      if (typeof enabled !== 'boolean') {
+        res.status(400).json({ error: 'enabled must be a boolean' });
+        return;
+      }
+      await screenerConfigRepo.updateEnabled(id, req.user!.id, enabled);
+    }
+
+    if (name !== undefined) {
+      await screenerConfigRepo.updateName(id, req.user!.id, name);
+    }
 
     // Fetch updated row to return
     const row = await screenerConfigRepo.getById(id);
