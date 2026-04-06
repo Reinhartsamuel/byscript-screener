@@ -4,7 +4,7 @@ export class BollingerBandIndicator implements Indicator {
   readonly type   = 'bb';
   readonly params: Record<string, number | string>;
 
-  private readonly period: number;
+  private readonly length: number;
   private readonly stdDev: number;
   private readonly source: string;
 
@@ -14,21 +14,21 @@ export class BollingerBandIndicator implements Indicator {
   private _window:  number[] = [];
   private _coldBuf: number[] = [];
 
-  constructor(params: { period: number; stdDev: number; source?: string }) {
-    this.period = params.period;
+  constructor(params: { length: number; stdDev: number; source?: string }) {
+    this.length = params.length;
     this.stdDev = params.stdDev;
     this.source = params.source ?? 'close';
-    this.params = { period: params.period, stdDev: params.stdDev, source: this.source };
+    this.params = { length: params.length, stdDev: params.stdDev, source: this.source };
   }
 
-  warmupPeriod(): number { return this.period; }
+  warmupPeriod(): number { return this.length; }
   getValue():     IndicatorValue | null { return this._value; }
   getPrevValue(): IndicatorValue | null { return this._prev;  }
 
   seed(candles: CandleInput[]): boolean {
     const prices = candles.map((c) => resolveSource(c, this.source));
-    if (prices.length < this.period) return false;
-    this._window = prices.slice(-this.period);
+    if (prices.length < this.length) return false;
+    this._window = prices.slice(-this.length);
     this._value  = this._calc();
     this._ready  = true;
     return true;
@@ -38,8 +38,8 @@ export class BollingerBandIndicator implements Indicator {
     const price = resolveSource(candle, this.source);
     if (!this._ready) {
       this._coldBuf.push(price);
-      if (this._coldBuf.length < this.period) return null;
-      const synth = this._coldBuf.map((c) => ({ open: c, high: c, low: c, close: c, volume: 0 }));
+      if (this._coldBuf.length < this.length) return null;
+      const synth = this._coldBuf.map((p) => ({ openTime: 0, open: p, high: p, low: p, close: p, volume: 0 }));
       this.seed(synth);
       this._coldBuf = [];
       return { value: this._value!, prev: null };
@@ -52,8 +52,8 @@ export class BollingerBandIndicator implements Indicator {
   }
 
   private _calc(): Record<string, number> {
-    const mean     = this._window.reduce((a, b) => a + b, 0) / this.period;
-    const variance = this._window.reduce((a, b) => a + (b - mean) ** 2, 0) / this.period;
+    const mean     = this._window.reduce((a, b) => a + b, 0) / this.length;
+    const variance = this._window.reduce((a, b) => a + (b - mean) ** 2, 0) / this.length;
     const sd       = Math.sqrt(variance);
     return {
       upper:  mean + this.stdDev * sd,

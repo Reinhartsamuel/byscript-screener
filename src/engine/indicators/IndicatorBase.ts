@@ -12,11 +12,12 @@ export interface IndicatorResult {
  * Multi-source indicators (ATR, Stochastic) use H/L/C directly.
  */
 export interface CandleInput {
-  open:   number;
-  high:   number;
-  low:    number;
-  close:  number;
-  volume: number;
+  openTime: number;
+  open:     number;
+  high:     number;
+  low:      number;
+  close:    number;
+  volume:   number;
 }
 
 /**

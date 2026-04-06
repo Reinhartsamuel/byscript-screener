@@ -42,7 +42,7 @@ export class SmaIndicator implements Indicator {
     if (!this._ready) {
       this._coldBuf.push(price);
       if (this._coldBuf.length < this.length) return null;
-      const synth = this._coldBuf.map((c) => ({ open: c, high: c, low: c, close: c, volume: 0 }));
+      const synth = this._coldBuf.map((c) => ({ openTime: 0, open: c, high: c, low: c, close: c, volume: 0 }));
       this.seed(synth);
       this._coldBuf = [];
       return { value: this._value!, prev: null };

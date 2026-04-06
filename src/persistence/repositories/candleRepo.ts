@@ -265,13 +265,14 @@ export async function fetchCandles(
   if (!isPostgresEnabled()) return [];
 
   const rows = await query<{
-    open:   string;
-    high:   string;
-    low:    string;
-    close:  string;
-    volume: string;
+    open_time: string;
+    open:      string;
+    high:      string;
+    low:       string;
+    close:     string;
+    volume:    string;
   }>(
-    `SELECT open, high, low, close, volume
+    `SELECT open_time, open, high, low, close, volume
      FROM candles
      WHERE symbol = $1 AND timeframe = $2
      ORDER BY open_time DESC
@@ -282,11 +283,12 @@ export async function fetchCandles(
   return rows
     .reverse()
     .map((r) => ({
-      open:   parseFloat(r.open),
-      high:   parseFloat(r.high),
-      low:    parseFloat(r.low),
-      close:  parseFloat(r.close),
-      volume: parseFloat(r.volume),
+      openTime: Number(r.open_time),
+      open:     parseFloat(r.open),
+      high:     parseFloat(r.high),
+      low:      parseFloat(r.low),
+      close:    parseFloat(r.close),
+      volume:   parseFloat(r.volume),
     }));
 }
 

@@ -1,10 +1,8 @@
 import { calcInitialEma, updateEma, emaMultiplier } from '../indicator/ema';
-import { getRelation, EmaRelation } from '../detector/crossDetector';
 import { Indicator, IndicatorResult, IndicatorValue, CandleInput, resolveSource } from './indicators/IndicatorBase';
 
 export interface EmaConfig {
-  fast:    number;
-  slow:    number;
+  length:  number;
   source?: string;
 }
 
@@ -12,55 +10,40 @@ export class EmaIndicator implements Indicator {
   readonly type   = 'ema';
   readonly params: Record<string, number | string>;
 
-  readonly fastPeriod: number;
-  readonly slowPeriod: number;
+  private readonly length: number;
   private readonly source: string;
+  private readonly k:      number;
 
-  private readonly kFast: number;
-  private readonly kSlow: number;
-
-  private _fast:    number | null = null;
-  private _slow:    number | null = null;
-  private _prev:    { fast: number; slow: number } | null = null;
+  private _value:   number | null = null;
+  private _prev:    number | null = null;
   private _ready    = false;
   private _coldBuf: number[] = [];
 
   constructor(cfg: EmaConfig) {
-    this.fastPeriod = cfg.fast;
-    this.slowPeriod = cfg.slow;
-    this.source     = cfg.source ?? 'close';
-    this.kFast      = emaMultiplier(cfg.fast);
-    this.kSlow      = emaMultiplier(cfg.slow);
-    this.params     = { fast: cfg.fast, slow: cfg.slow, source: this.source };
+    this.length = cfg.length;
+    this.source = cfg.source ?? 'close';
+    this.k      = emaMultiplier(cfg.length);
+    this.params = { length: cfg.length, source: this.source };
   }
 
-  warmupPeriod(): number { return this.slowPeriod; }
+  warmupPeriod(): number        { return this.length; }
   get isReady():   boolean       { return this._ready; }
-  get fastValue(): number | null { return this._fast;  }
-  get slowValue(): number | null { return this._slow;  }
+  get value():     number | null { return this._value; }
+  get prevValue(): number | null { return this._prev;  }
 
-  getValue(): IndicatorValue | null {
-    if (this._fast === null || this._slow === null) return null;
-    return { fast: this._fast, slow: this._slow };
-  }
-
-  getPrevValue(): IndicatorValue | null {
-    if (!this._prev) return null;
-    return { fast: this._prev.fast, slow: this._prev.slow };
-  }
+  getValue():     IndicatorValue | null { return this._value; }
+  getPrevValue(): IndicatorValue | null { return this._prev;  }
 
   seed(candles: CandleInput[]): boolean {
-    if (candles.length < this.slowPeriod) return false;
+    if (candles.length < this.length) return false;
     const closes = candles.map((c) => resolveSource(c, this.source));
-    this._fast  = calcInitialEma(closes, this.fastPeriod);
-    this._slow  = calcInitialEma(closes, this.slowPeriod);
-    this._ready = true;
+    this._value  = calcInitialEma(closes, this.length);
+    this._ready  = true;
     return true;
   }
 
-  restore(fast: number, slow: number): void {
-    this._fast  = fast;
-    this._slow  = slow;
+  restore(value: number): void {
+    this._value = value;
     this._ready = true;
   }
 
@@ -68,26 +51,14 @@ export class EmaIndicator implements Indicator {
     const price = resolveSource(candle, this.source);
     if (!this._ready) {
       this._coldBuf.push(price);
-      if (this._coldBuf.length < this.slowPeriod) return null;
-      const synth = this._coldBuf.map((c) => ({ open: c, high: c, low: c, close: c, volume: 0 }));
+      if (this._coldBuf.length < this.length) return null;
+      const synth = this._coldBuf.map((p) => ({ openTime: 0, open: p, high: p, low: p, close: p, volume: 0 }));
       this.seed(synth);
       this._coldBuf = [];
     } else {
-      this._prev = this._fast !== null && this._slow !== null
-        ? { fast: this._fast, slow: this._slow }
-        : null;
-      this._fast = updateEma(price, this._fast!, this.kFast);
-      this._slow = updateEma(price, this._slow!, this.kSlow);
+      this._prev  = this._value;
+      this._value = updateEma(price, this._value!, this.k);
     }
-    return {
-      value: { fast: this._fast!, slow: this._slow! },
-      prev:  this._prev ? { fast: this._prev.fast, slow: this._prev.slow } : null,
-    };
-  }
-
-  getRelation(): EmaRelation     { return getRelation(this._fast ?? 0, this._slow ?? 0); }
-  getPrevRelation(): EmaRelation | null {
-    if (!this._prev) return null;
-    return getRelation(this._prev.fast, this._prev.slow);
+    return { value: this._value!, prev: this._prev };
   }
 }
