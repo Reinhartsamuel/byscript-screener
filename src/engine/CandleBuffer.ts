@@ -15,104 +15,35 @@ export function timeframeMs(tf: string): number {
   }
 }
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-interface Bucket {
-  open:     number;
-  high:     number;
-  low:      number;
-  close:    number;
-  volume:   number;
-  openTime: number;
-}
-
 // ─── CandleBuffer ─────────────────────────────────────────────────────────────
 
 /**
- * Accumulates closed 1m candles and emits synthetic higher-timeframe candles.
+ * CandleBuffer — pass-through for same-timeframe candles.
  *
- * This is the canonical candle aggregation layer. All indicators downstream
- * consume candles produced here — never raw WebSocket events directly.
+ * Since BinanceMultiFeed now delivers 1h candles directly, and 4h/1d/1w are
+ * aggregated at query time in SQL, this buffer simply passes each incoming
+ * candle through to screeners registered for its timeframe.
  *
- * How it works:
- *   - For each registered timeframe (except 1m) it keeps an open OHLCV bucket.
- *   - Each incoming 1m candle is merged into every open bucket.
- *   - When (candle.closeTime + 1) % tfMs === 0, the bucket is closed and
- *     emitted as a synthetic candle with interval = timeframe.
- *   - 1m is always passed through immediately (no accumulation needed).
- *
- * Adding new timeframes: just include them in the constructor — no other
- * changes required anywhere in the pipeline.
+ * The old 1m→higher-TF bucket aggregation is removed — it is no longer needed.
  */
 export class CandleBuffer {
   private readonly symbol:     string;
-  private readonly timeframes: string[];          // higher-TF only (not 1m)
-  private readonly buckets = new Map<string, Bucket | null>();
+  private readonly timeframes: string[];
 
   constructor(symbol: string, timeframes: string[]) {
     this.symbol     = symbol;
-    this.timeframes = timeframes.filter((tf) => tf !== '1m');
-    for (const tf of this.timeframes) {
-      this.buckets.set(tf, null);
-    }
+    this.timeframes = timeframes;
   }
 
   /**
-   * Feed one closed 1m candle.
-   *
-   * Returns an array of [timeframe, syntheticCandle] pairs for every timeframe
-   * whose bucket completed with this 1m candle.  The 1m entry is always first.
+   * Pass a closed candle through.
+   * Returns [timeframe, candle] only if this candle's interval matches a
+   * registered timeframe. Otherwise returns empty array.
    */
   add(candle: Candle): Array<[string, Candle]> {
-    const results: Array<[string, Candle]> = [
-      ['1m', { ...candle, interval: '1m' }],
-    ];
-
-    for (const tf of this.timeframes) {
-      const tfMs   = timeframeMs(tf);
-      const bucket = this.buckets.get(tf) ?? null;
-
-      if (!bucket) {
-        // Start a fresh bucket with this candle's values
-        this.buckets.set(tf, {
-          open:     candle.open,
-          high:     candle.high,
-          low:      candle.low,
-          close:    candle.close,
-          volume:   candle.volume,
-          openTime: candle.openTime,
-        });
-      } else {
-        // Merge into open bucket: extend OHLCV
-        bucket.high    = Math.max(bucket.high, candle.high);
-        bucket.low     = Math.min(bucket.low,  candle.low);
-        bucket.close   = candle.close;
-        bucket.volume += candle.volume;
-      }
-
-      // Bucket closes when this 1m candle lands on the timeframe boundary
-      if ((candle.closeTime + 1) % tfMs === 0) {
-        const b = this.buckets.get(tf)!;
-        results.push([tf, {
-          symbol:              this.symbol,
-          interval:            tf,
-          openTime:            b.openTime,
-          closeTime:           candle.closeTime,
-          open:                b.open,
-          high:                b.high,
-          low:                 b.low,
-          close:               b.close,
-          volume:              b.volume,
-          quoteVolume:         0,
-          count:               0,
-          takerBuyVolume:      0,
-          takerBuyQuoteVolume: 0,
-          isClosed:            true,
-        }]);
-        this.buckets.set(tf, null); // reset for next period
-      }
+    if (this.timeframes.includes(candle.interval)) {
+      return [[candle.interval, candle]];
     }
-
-    return results;
+    return [];
   }
 }

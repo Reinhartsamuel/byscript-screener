@@ -87,7 +87,7 @@ export class AssetEngine {
 
     logger.info(
       `[AssetEngine] ${this.symbol} ready — ` +
-      `${this.screeners.length} screener(s), timeframes: ${timeframes.join(', ')}`,
+      `${this.screeners.length} screener(s), timeframe: ${timeframes.join(', ')} (1h WS pass-through)`,
     );
   }
 
