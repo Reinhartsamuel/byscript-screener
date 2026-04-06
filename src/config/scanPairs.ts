@@ -15,10 +15,10 @@ export interface ScanPairConfig {
 }
 
 export interface ScanConfigFile {
-  /** Global default EMA fast period */
-  emaFast: number;
-  /** Global default EMA slow period */
-  emaSlow: number;
+  /** Global default EMA fast period (optional — defaults to 9) */
+  emaFast?: number;
+  /** Global default EMA slow period (optional — defaults to 21) */
+  emaSlow?: number;
   pairs: ScanPairConfig[];
 }
 
@@ -56,9 +56,6 @@ export function loadScanConfig(): ScanConfigFile {
   if (!Array.isArray(cfg.pairs) || cfg.pairs.length === 0) {
     throw new Error('scan_config.json must have a non-empty "pairs" array');
   }
-  if (typeof cfg.emaFast !== 'number' || typeof cfg.emaSlow !== 'number') {
-    throw new Error('scan_config.json must have numeric "emaFast" and "emaSlow" fields');
-  }
   return cfg;
 }
 
@@ -75,8 +72,8 @@ export function expandedPairs(): ScanPair[] {
       result.push({
         symbol:   pair.symbol.toUpperCase(),
         timeframe,
-        emaFast:  pair.emaFast ?? cfg.emaFast,
-        emaSlow:  pair.emaSlow ?? cfg.emaSlow,
+        emaFast:  pair.emaFast ?? cfg.emaFast ?? 9,
+        emaSlow:  pair.emaSlow ?? cfg.emaSlow ?? 21,
         pairKey:  `${pair.symbol.toUpperCase()}:${timeframe}`,
       });
     }

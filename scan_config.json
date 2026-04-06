@@ -1,6 +1,4 @@
 {
-  "emaFast": 9,
-  "emaSlow": 21,
   "pairs": [
     { "symbol": "BTCUSDT", "timeframes": ["1h"] },
     { "symbol": "ETHUSDT", "timeframes": ["1h"] },

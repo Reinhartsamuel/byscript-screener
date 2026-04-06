@@ -185,9 +185,6 @@ export class BinanceMultiFeed {
     });
 
     ws.on('message', (raw: Buffer) => {
-      // 1. Log every raw message received
-      logger.info('[BinanceMultiFeed] WS message received');
-
       let envelope: BinanceCombinedMessage;
       try {
         envelope = JSON.parse(raw.toString()) as BinanceCombinedMessage;
@@ -198,12 +195,9 @@ export class BinanceMultiFeed {
       // Unwrap: combined stream wraps payload under .data; single stream has it at root
       const data: BinanceKlineData = (envelope.data ?? envelope) as BinanceKlineData;
 
-      // 2. Log after parsing — symbol, interval, isClosed
-      logger.info(`[BinanceMultiFeed] Parsed: ${data?.s} ${data?.k?.i} closed=${data?.k?.x}`);
-
       if (data?.e !== 'kline' || !data.k.x) return;
 
-      const sym = data.k.s.toLowerCase();
+      logger.info(`[BinanceMultiFeed] Closed candle: ${data.k.s} ${data.k.i} t=${new Date(data.k.t).toISOString()}`);
 
       const candle: Candle = {
         symbol:              data.k.s,
@@ -222,33 +216,9 @@ export class BinanceMultiFeed {
         isClosed:            true,
       };
 
-      // Log the first candle received per symbol to confirm pipeline is alive
-      if (!this.firstCandle.has(sym)) {
-        this.firstCandle.add(sym);
-        logger.info(
-          `[BinanceMultiFeed] First candle received: ${candle.symbol} ${candle.interval}` +
-          ` open=${candle.open} close=${candle.close}` +
-          ` t=${new Date(candle.openTime).toISOString()}`,
-        );
-      }
-
-      // 3. Log that a closed candle is about to be inserted
-      logger.info(`[BinanceMultiFeed] Inserting closed candle: ${candle.symbol} ${candle.closeTime}`);
-
-      // 4. Persist — log success or failure explicitly
       insertCandle(candle, 'binance', 'crypto', 'futures')
         .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
-
-      // Fan-out to all registered handlers for this symbol
-      const handlers = this.registry.get(sym);
-      if (!handlers?.length) return;
-
-      for (const handler of handlers) {
-        handler(candle).catch((err: unknown) => {
-          logger.error(`[BinanceMultiFeed] Handler error for ${sym}:`, err);
-        });
-      }
     });
 
     ws.on('error', (err: Error) => {

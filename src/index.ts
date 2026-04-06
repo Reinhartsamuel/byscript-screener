@@ -165,12 +165,7 @@ async function runLive(): Promise<void> {
   const uniqueSymbols = [...new Set(pairs.map((p) => p.symbol))];
   await runGapRecovery(uniqueSymbols);
 
-  // ── Step 1: Start all engines (registers callbacks, Redis restore) ──────────
-  // Must complete before multiFeed.start() so the callback registry is fully
-  // populated before bootstrap candles are dispatched.
-  await startAll();
-
-  // ── Step 2: Bootstrap (REST) + connect single WebSocket ─────────────────────
+  // ── Connect WebSocket ────────────────────────────────────────────────────────
   multiFeed.start();
 
   // ── Graceful shutdown ───────────────────────────────────────────────────────
