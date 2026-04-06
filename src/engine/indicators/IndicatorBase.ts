@@ -1,5 +1,3 @@
-import { Candle } from '../../feed/types';  // import Candle for reference but seed uses closes
-
 export type IndicatorValue = number | Record<string, number>;
 
 export interface IndicatorResult {
@@ -8,34 +6,67 @@ export interface IndicatorResult {
 }
 
 /**
+ * Full OHLCV candle input — all indicators receive this.
+ * Single-source indicators (EMA, SMA, RSI, MACD, BB) resolve
+ * their source field internally via resolveSource().
+ * Multi-source indicators (ATR, Stochastic) use H/L/C directly.
+ */
+export interface CandleInput {
+  open:   number;
+  high:   number;
+  low:    number;
+  close:  number;
+  volume: number;
+}
+
+/**
+ * Resolve a source string to a numeric value from a CandleInput.
+ * Supported: 'open' | 'high' | 'low' | 'close' | 'volume'
+ *            'hl2' | 'hlc3' | 'ohlc4'
+ * Defaults to close if source is unrecognized.
+ */
+export function resolveSource(candle: CandleInput, source: string): number {
+  switch (source) {
+    case 'open':   return candle.open;
+    case 'high':   return candle.high;
+    case 'low':    return candle.low;
+    case 'volume': return candle.volume;
+    case 'hl2':    return (candle.high + candle.low) / 2;
+    case 'hlc3':   return (candle.high + candle.low + candle.close) / 3;
+    case 'ohlc4':  return (candle.open + candle.high + candle.low + candle.close) / 4;
+    case 'close':
+    default:       return candle.close;
+  }
+}
+
+/**
  * Base interface for all technical indicators.
  *
- * All indicators in this system are close-price based and follow the same lifecycle:
- *   1. seed(closes)   — initialize from historical close prices (oldest → newest)
- *   2. update(close)  — incremental update on each closed candle's close price
+ * Lifecycle:
+ *   1. seed(candles)  — initialize from historical OHLCV candles (oldest → newest)
+ *   2. update(candle) — incremental update on each closed candle
  *
- * This interface is indicator-agnostic. EMA, RSI, MACD, BB all implement it.
- * New indicators (VWAP, Ichimoku, Stochastic, etc.) can be added without
- * touching AssetEngine or ConditionEvaluator.
+ * All indicators implement this interface.
+ * New indicators can be added without touching AssetEngine or ConditionEvaluator.
  */
 export interface Indicator {
   readonly type:   string;
-  readonly params: Record<string, number>;
+  readonly params: Record<string, number | string>;
 
   /** Minimum candles required before the indicator produces valid output. */
   warmupPeriod(): number;
 
   /**
-   * Seed from historical close prices (oldest → newest).
+   * Seed from historical OHLCV candles (oldest → newest).
    * Returns true if seeding was successful (enough data).
    */
-  seed(closes: number[]): boolean;
+  seed(candles: CandleInput[]): boolean;
 
   /**
-   * Incremental update with the close price of the latest closed candle.
-   * Returns null while still accumulating (cold-start buffer not full yet).
+   * Incremental update with the latest closed candle.
+   * Returns null while still in warmup.
    */
-  update(close: number): IndicatorResult | null;
+  update(candle: CandleInput): IndicatorResult | null;
 
   /** Current indicator value. Null before first successful update. */
   getValue(): IndicatorValue | null;
@@ -43,6 +74,3 @@ export interface Indicator {
   /** Previous candle's indicator value. Null before second update. */
   getPrevValue(): IndicatorValue | null;
 }
-
-// Suppress unused import warning — Candle is imported for documentation purposes
-void (undefined as unknown as Candle);

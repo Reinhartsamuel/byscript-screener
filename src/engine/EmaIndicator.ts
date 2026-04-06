@@ -1,46 +1,37 @@
 import { calcInitialEma, updateEma, emaMultiplier } from '../indicator/ema';
 import { getRelation, EmaRelation } from '../detector/crossDetector';
-import { Indicator, IndicatorResult, IndicatorValue } from './indicators/IndicatorBase';
+import { Indicator, IndicatorResult, IndicatorValue, CandleInput, resolveSource } from './indicators/IndicatorBase';
 
 export interface EmaConfig {
-  fast: number;
-  slow: number;
+  fast:    number;
+  slow:    number;
+  source?: string;
 }
 
-export interface EmaResult {
-  fast:     number;
-  slow:     number;
-  relation: EmaRelation;
-}
-
-/**
- * EMA indicator — implements the Indicator interface.
- *
- * Outputs a Record<string, number>: { fast, slow }
- * The 'relation' (above/below/equal) is derivable from fast vs slow.
- */
 export class EmaIndicator implements Indicator {
   readonly type   = 'ema';
-  readonly params: Record<string, number>;
+  readonly params: Record<string, number | string>;
 
   readonly fastPeriod: number;
   readonly slowPeriod: number;
+  private readonly source: string;
 
   private readonly kFast: number;
   private readonly kSlow: number;
 
-  private _fast:  number | null = null;
-  private _slow:  number | null = null;
-  private _prev:  { fast: number; slow: number } | null = null;
-  private _ready                = false;
+  private _fast:    number | null = null;
+  private _slow:    number | null = null;
+  private _prev:    { fast: number; slow: number } | null = null;
+  private _ready    = false;
   private _coldBuf: number[] = [];
 
   constructor(cfg: EmaConfig) {
     this.fastPeriod = cfg.fast;
     this.slowPeriod = cfg.slow;
+    this.source     = cfg.source ?? 'close';
     this.kFast      = emaMultiplier(cfg.fast);
     this.kSlow      = emaMultiplier(cfg.slow);
-    this.params     = { fast: cfg.fast, slow: cfg.slow };
+    this.params     = { fast: cfg.fast, slow: cfg.slow, source: this.source };
   }
 
   warmupPeriod(): number { return this.slowPeriod; }
@@ -58,8 +49,9 @@ export class EmaIndicator implements Indicator {
     return { fast: this._prev.fast, slow: this._prev.slow };
   }
 
-  seed(closes: number[]): boolean {
-    if (closes.length < this.slowPeriod) return false;
+  seed(candles: CandleInput[]): boolean {
+    if (candles.length < this.slowPeriod) return false;
+    const closes = candles.map((c) => resolveSource(c, this.source));
     this._fast  = calcInitialEma(closes, this.fastPeriod);
     this._slow  = calcInitialEma(closes, this.slowPeriod);
     this._ready = true;
@@ -72,11 +64,13 @@ export class EmaIndicator implements Indicator {
     this._ready = true;
   }
 
-  update(price: number): IndicatorResult | null {
+  update(candle: CandleInput): IndicatorResult | null {
+    const price = resolveSource(candle, this.source);
     if (!this._ready) {
       this._coldBuf.push(price);
       if (this._coldBuf.length < this.slowPeriod) return null;
-      this.seed(this._coldBuf);
+      const synth = this._coldBuf.map((c) => ({ open: c, high: c, low: c, close: c, volume: 0 }));
+      this.seed(synth);
       this._coldBuf = [];
     } else {
       this._prev = this._fast !== null && this._slow !== null
@@ -85,19 +79,13 @@ export class EmaIndicator implements Indicator {
       this._fast = updateEma(price, this._fast!, this.kFast);
       this._slow = updateEma(price, this._slow!, this.kSlow);
     }
-
-    const value: Record<string, number> = { fast: this._fast!, slow: this._slow! };
     return {
-      value,
-      prev: this._prev ? { fast: this._prev.fast, slow: this._prev.slow } : null,
+      value: { fast: this._fast!, slow: this._slow! },
+      prev:  this._prev ? { fast: this._prev.fast, slow: this._prev.slow } : null,
     };
   }
 
-  /** Legacy helper used by AssetEngine for cross detection */
-  getRelation(): EmaRelation {
-    return getRelation(this._fast ?? 0, this._slow ?? 0);
-  }
-
+  getRelation(): EmaRelation     { return getRelation(this._fast ?? 0, this._slow ?? 0); }
   getPrevRelation(): EmaRelation | null {
     if (!this._prev) return null;
     return getRelation(this._prev.fast, this._prev.slow);

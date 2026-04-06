@@ -253,6 +253,43 @@ export async function fetchCloses(
   return rows.map((r) => parseFloat(r.close)).reverse();
 }
 
+/**
+ * Fetch OHLCV candles for indicator seeding.
+ * Returns oldest → newest as CandleInput[].
+ */
+export async function fetchCandles(
+  symbol:    string,
+  timeframe: string,
+  limit:     number,
+): Promise<import('../../engine/indicators/IndicatorBase').CandleInput[]> {
+  if (!isPostgresEnabled()) return [];
+
+  const rows = await query<{
+    open:   string;
+    high:   string;
+    low:    string;
+    close:  string;
+    volume: string;
+  }>(
+    `SELECT open, high, low, close, volume
+     FROM candles
+     WHERE symbol = $1 AND timeframe = $2
+     ORDER BY open_time DESC
+     LIMIT $3`,
+    [symbol.toUpperCase(), timeframe, limit],
+  );
+
+  return rows
+    .reverse()
+    .map((r) => ({
+      open:   parseFloat(r.open),
+      high:   parseFloat(r.high),
+      low:    parseFloat(r.low),
+      close:  parseFloat(r.close),
+      volume: parseFloat(r.volume),
+    }));
+}
+
 // ─── Inventory ────────────────────────────────────────────────────────────────
 
 export interface CandleInventoryRow {

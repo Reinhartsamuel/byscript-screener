@@ -17,7 +17,7 @@ export interface ScreenerIndicatorRow {
   id:             number;
   screener_id:    number;
   indicator_type: string;
-  params:         Record<string, number>;
+  params:         Record<string, number | string>;
   display_order:  number;
 }
 
@@ -25,8 +25,8 @@ export interface ScreenerConditionRow {
   id:              number;
   screener_id:     number;
   condition_type:  string;
-  left_operand:    { indicator?: string; params?: Record<string, number>; output?: string; value?: number };
-  right_operand:   { indicator?: string; params?: Record<string, number>; output?: string; value?: number };
+  left_operand:    { indicator?: string; params?: Record<string, number | string>; output?: string; value?: number };
+  right_operand:   { indicator?: string; params?: Record<string, number | string>; output?: string; value?: number };
   logic_operator:  'AND' | 'OR';
 }
 

@@ -1,11 +1,12 @@
 import { Candle } from '../feed/types';
 import { CandleBuffer, timeframeMs } from './CandleBuffer';
+import { CandleInput } from './indicators/IndicatorBase';
 import { EmaIndicator } from './EmaIndicator';
 import { Indicator } from './indicators/IndicatorBase';
 import { IndicatorRegistry } from './indicators/IndicatorRegistry';
 import { ConditionEvaluator, ScreenerCondition } from './ConditionEvaluator';
 import { composeCrossSignal } from '../detector/crossDetector';
-import { fetchCloses } from '../persistence/repositories/candleRepo';
+import { fetchCandles } from '../persistence/repositories/candleRepo';
 import { markEventIfNew, getEmaState, setEmaState } from '../persistence/redis';
 import { dispatchAlert } from '../dispatcher/alertDispatcher';
 import { loadScreenersForSymbol, LoadedScreener } from '../persistence/repositories/screenerV2Repo';
@@ -133,13 +134,13 @@ export class AssetEngine {
       // Instantiate and seed each indicator
       for (const row of indRows) {
         try {
-          const params = row.params as Record<string, number>;
+          const params = row.params as Record<string, number | string>;
           const ind    = IndicatorRegistry.create(row.indicator_type, params);
           const key    = IndicatorRegistry.key(row.indicator_type, params);
 
-          // Seed from DB historical closes
+          // Seed from DB historical candles
           try {
-            const closes = await fetchCloses(this.symbol, cfg.timeframe, ind.warmupPeriod() + 50);
+            const closes = await fetchCandles(this.symbol, cfg.timeframe, ind.warmupPeriod() + 50);
             const seeded = ind.seed(closes);
             if (!seeded && row.indicator_type === 'ema' && ind instanceof EmaIndicator) {
               // Try Redis fallback for EMA
@@ -162,7 +163,7 @@ export class AssetEngine {
           if (op.value !== undefined) return { value: op.value };
           if (op.indicator && op.params) {
             return {
-              indicator: IndicatorRegistry.key(op.indicator, op.params as Record<string, number>),
+              indicator: IndicatorRegistry.key(op.indicator, op.params as Record<string, number | string>),
               output:    op.output,
             };
           }
@@ -202,7 +203,7 @@ export class AssetEngine {
 
       // Seed EMA: DB → Redis → cold-start
       try {
-        const closes = await fetchCloses(this.symbol, rule.timeframe, rule.emaSlow + 50);
+        const closes = await fetchCandles(this.symbol, rule.timeframe, rule.emaSlow + 50);
         if (!ema.seed(closes)) {
           const cached = await getEmaState(this.symbol, rule.timeframe);
           if (cached) ema.restore(cached.fast, cached.slow);
@@ -246,6 +247,14 @@ export class AssetEngine {
     status.wsConnected         = true;
     status.lastCandleCloseTime = candle.closeTime;
 
+    const candleInput: CandleInput = {
+      open:   candle.open,
+      high:   candle.high,
+      low:    candle.low,
+      close:  candle.close,
+      volume: candle.volume,
+    };
+
     // Bootstrap detection
     if (screener.bootstrapping) {
       if (Date.now() - candle.closeTime <= timeframeMs(screener.timeframe) * 2) {
@@ -257,7 +266,7 @@ export class AssetEngine {
     // Update all indicators
     let anyResult = false;
     for (const [, ind] of screener.indicators) {
-      const r = ind.update(candle.close);
+      const r = ind.update(candleInput);
       if (r !== null) anyResult = true;
     }
     if (!anyResult) return; // indicators not ready
