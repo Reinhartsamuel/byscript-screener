@@ -91,7 +91,7 @@ export class StochasticIndicator implements Indicator {
 
     // Save rolling windows for incremental update
     this._candleWindow = candles.slice(-this.periodK);
-    this._rawKWindow   = rawKs.slice(-this.smoothK);
+    this._rawKWindow   = rawKs.slice(-Math.max(this.smoothK, 1));
     this._kWindow      = smoothedKs.slice(-this.periodD);
 
     const k     = smoothedKs[smoothedKs.length - 1]!;
@@ -118,11 +118,15 @@ export class StochasticIndicator implements Indicator {
     const rawK = this._rawK(this._candleWindow);
 
     // Update rawK window and compute smoothed %K
-    this._rawKWindow = [...this._rawKWindow.slice(-(this.smoothK - 1)), rawK];
+    this._rawKWindow = this.smoothK === 1
+      ? [rawK]
+      : [...this._rawKWindow.slice(-(this.smoothK - 1)), rawK];
     const smoothedK  = this._sma(this._rawKWindow);
 
     // Update %K window and compute %D
-    this._kWindow = [...this._kWindow.slice(-(this.periodD - 1)), smoothedK];
+    this._kWindow = this.periodD === 1
+      ? [smoothedK]
+      : [...this._kWindow.slice(-(this.periodD - 1)), smoothedK];
     const d       = this._sma(this._kWindow);
 
     this._prev  = this._value;

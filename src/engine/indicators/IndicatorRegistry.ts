@@ -76,7 +76,7 @@ const DEFINITIONS: IndicatorDef[] = [
   },
   {
     type: 'stochastic', label: 'Stochastic',
-    inputs:  [n('periodK', '%K Period', 14), n('smoothK', '%K Smooth', 3), n('periodD', '%D Period', 3)],
+    inputs:  [n('periodK', '%K Period', 14), n('smoothK', '%K Smooth', 1), n('periodD', '%D Period', 3)],
     outputs: ['k', 'd'],
   },
 ];
