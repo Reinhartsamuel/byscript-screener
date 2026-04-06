@@ -10,8 +10,8 @@ const CATEGORIES = ['crypto', 'stocks', 'forex', 'commodities'];
 const PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda'];
 const MARKETS    = ['spot', 'futures', 'margin', 'cfd'];
 
-const CHUNK_SIZE  = 5_000;   // rows per POST request for large files
-const BATCH_LABEL = 1_000;   // threshold below which we do a single POST
+const CHUNK_SIZE  = 100;   // rows per POST request for large files
+const BATCH_LABEL = 100;   // threshold below which we do a single POST
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -217,7 +217,7 @@ export default function AdminImportPage() {
     <>
       <Topbar
         title="Import Historical Candle Data"
-        subtitle="Bulk-insert Binance CSV files into candles_1m"
+        subtitle="Bulk-insert Binance CSV files into candles"
       />
 
       <div className="p-6 max-w-2xl">
