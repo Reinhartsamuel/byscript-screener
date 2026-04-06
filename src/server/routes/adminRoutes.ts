@@ -42,7 +42,8 @@ adminRouter.get('/indicator-definitions', (_req: Request, res: Response) => {
  */
 adminRouter.get('/indicator', async (req: Request, res: Response) => {
   try {
-    const { symbol, timeframe, type } = req.query as Record<string, string>;
+    const { symbol, timeframe, type, indicator } = req.query as Record<string, string>;
+    const indicatorType = type ?? indicator;
     const limit  = parseInt((req.query['limit'] as string) ?? '200', 10);
 
     let params: Record<string, number | string> = {};
@@ -50,12 +51,12 @@ adminRouter.get('/indicator', async (req: Request, res: Response) => {
       params = JSON.parse((req.query['params'] as string) ?? '{}');
     } catch { /* invalid JSON — use defaults */ }
 
-    if (!symbol || !timeframe || !type) {
-      res.status(400).json({ error: 'symbol, timeframe, and type are required' });
+    if (!symbol || !timeframe || !indicatorType) {
+      res.status(400).json({ error: 'symbol, timeframe, and indicator (or type) are required' });
       return;
     }
 
-    const ind     = IndicatorRegistry.create(type, params);
+    const ind     = IndicatorRegistry.create(indicatorType, params);
     const candles = await fetchCandles(symbol.toUpperCase(), timeframe, limit + ind.warmupPeriod() + 50);
 
     const results: Array<{ openTime: number; value: unknown }> = [];

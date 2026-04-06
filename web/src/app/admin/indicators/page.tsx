@@ -128,8 +128,7 @@ export default function IndicatorsPage() {
     try {
       // Fetch candles
       const candleRes = await fetch(
-        `${API}/api/backend/candles?category=crypto&provider=binance&market=futures` +
-        `&symbol=${symbol.toUpperCase()}&timeframe=${timeframe}&limit=${limit}&offset=0`,
+        `${API}/api/backend/candles/crypto/binance/futures/${symbol.toUpperCase()}/${timeframe}?limit=${limit}`,
       );
       if (!candleRes.ok) throw new Error('Failed to fetch candles');
       const { data: candleRows }: { data: CandleRow[] } = await candleRes.json();
@@ -141,7 +140,7 @@ export default function IndicatorsPage() {
       );
       const indRes = await fetch(
         `${API}/api/backend/admin-api/indicator?symbol=${symbol.toUpperCase()}` +
-        `&timeframe=${timeframe}&type=${selectedType}` +
+        `&timeframe=${timeframe}&indicator=${selectedType}` +
         `&params=${encodeURIComponent(JSON.stringify(params))}&limit=${limit}`,
       );
       if (!indRes.ok) throw new Error('Failed to calculate indicator');
