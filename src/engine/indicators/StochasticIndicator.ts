@@ -1,9 +1,13 @@
 import { Indicator, IndicatorResult, IndicatorValue, CandleInput } from './IndicatorBase';
 
 /**
- * Stochastic Oscillator — TradingView-compatible.
- * Formula: %K = 100 * (close - lowest(low, periodK)) / (highest(high, periodK) - lowest(low, periodK))
- * Then %K is smoothed by SMA(smoothK), %D = SMA(%K, periodD)
+ * Stochastic Oscillator — TradingView Pine Script compatible.
+ *
+ * Pine formula:
+ *   rawK[i] = 100 * (close[i] - lowest(low, periodK)[i]) / (highest(high, periodK)[i] - lowest(low, periodK)[i])
+ *   %K = SMA(rawK, smoothK)
+ *   %D = SMA(%K, periodD)
+ *
  * params: { periodK, smoothK, periodD }
  * getValue() returns Record: { k, d }
  */
@@ -15,15 +19,19 @@ export class StochasticIndicator implements Indicator {
   private readonly smoothK: number;
   private readonly periodD: number;
 
-  private _value:    Record<string, number> | null = null;
-  private _prev:     Record<string, number> | null = null;
-  private _ready     = false;
-  private _coldBuf:  CandleInput[] = [];
+  private _value:   Record<string, number> | null = null;
+  private _prev:    Record<string, number> | null = null;
+  private _ready    = false;
 
-  // Rolling windows
-  private _ohlcvWindow: CandleInput[] = []; // last periodK candles
-  private _kWindow:     number[] = [];       // last smoothK raw %K values for smoothing
-  private _dWindow:     number[] = [];       // last periodD smoothed %K values
+  // Rolling window of last periodK candles (for highest high / lowest low)
+  private _candleWindow: CandleInput[] = [];
+  // Rolling window of last smoothK raw %K values (for %K smoothing)
+  private _rawKWindow:   number[]      = [];
+  // Rolling window of last periodD smoothed %K values (for %D)
+  private _kWindow:      number[]      = [];
+
+  // Cold start buffer
+  private _coldBuf: CandleInput[] = [];
 
   constructor(params: { periodK: number; smoothK: number; periodD: number }) {
     this.periodK = params.periodK;
@@ -32,18 +40,20 @@ export class StochasticIndicator implements Indicator {
     this.params  = { periodK: params.periodK, smoothK: params.smoothK, periodD: params.periodD };
   }
 
-  warmupPeriod(): number { return this.periodK + this.smoothK + this.periodD - 2; }
+  // Warmup: need periodK candles for first rawK, then smoothK-1 more for first %K,
+  // then periodD-1 more for first %D
+  warmupPeriod(): number {
+    return this.periodK + this.smoothK + this.periodD - 2;
+  }
 
   getValue():     IndicatorValue | null { return this._value; }
   getPrevValue(): IndicatorValue | null { return this._prev;  }
 
-  private _rawK(window: CandleInput[]): number {
-    const closes  = window.map((c) => c.close);
-    const highs   = window.map((c) => c.high);
-    const lows    = window.map((c) => c.low);
-    const highest = Math.max(...highs);
-    const lowest  = Math.min(...lows);
-    const close   = closes[closes.length - 1]!;
+  private _rawK(candleWindow: CandleInput[]): number {
+    // candleWindow must have exactly periodK candles
+    const highest = Math.max(...candleWindow.map((c) => c.high));
+    const lowest  = Math.min(...candleWindow.map((c) => c.low));
+    const close   = candleWindow[candleWindow.length - 1]!.close;
     if (highest === lowest) return 50; // avoid division by zero
     return 100 * (close - lowest) / (highest - lowest);
   }
@@ -53,37 +63,41 @@ export class StochasticIndicator implements Indicator {
   }
 
   seed(candles: CandleInput[]): boolean {
-    const needed = this.periodK + this.smoothK + this.periodD - 2;
+    const needed = this.warmupPeriod();
     if (candles.length < needed) return false;
 
-    // Compute raw %K for each position starting from periodK
+    // Compute rawK bar-by-bar (exactly like Pine Script)
     const rawKs: number[] = [];
     for (let i = this.periodK - 1; i < candles.length; i++) {
       const window = candles.slice(i - this.periodK + 1, i + 1);
       rawKs.push(this._rawK(window));
     }
+    // rawKs.length = candles.length - periodK + 1
 
-    // Smooth %K with SMA(smoothK)
+    // Compute smoothed %K bar-by-bar: SMA(rawK, smoothK)
     const smoothedKs: number[] = [];
     for (let i = this.smoothK - 1; i < rawKs.length; i++) {
       smoothedKs.push(this._sma(rawKs.slice(i - this.smoothK + 1, i + 1)));
     }
+    // smoothedKs.length = rawKs.length - smoothK + 1
 
-    // %D = SMA(smoothedK, periodD)
+    // Compute %D bar-by-bar: SMA(smoothedK, periodD)
     const ds: number[] = [];
     for (let i = this.periodD - 1; i < smoothedKs.length; i++) {
       ds.push(this._sma(smoothedKs.slice(i - this.periodD + 1, i + 1)));
     }
 
-    // Store rolling windows for incremental update
-    this._ohlcvWindow = candles.slice(-this.periodK);
-    this._kWindow     = rawKs.slice(-this.smoothK);
-    this._dWindow     = smoothedKs.slice(-this.periodD);
+    if (ds.length === 0) return false;
 
-    const k       = smoothedKs[smoothedKs.length - 1]!;
-    const d       = ds[ds.length - 1]!;
-    this._value   = { k, d };
-    this._ready   = true;
+    // Save rolling windows for incremental update
+    this._candleWindow = candles.slice(-this.periodK);
+    this._rawKWindow   = rawKs.slice(-this.smoothK);
+    this._kWindow      = smoothedKs.slice(-this.periodD);
+
+    const k     = smoothedKs[smoothedKs.length - 1]!;
+    const d     = ds[ds.length - 1]!;
+    this._value = { k, d };
+    this._ready = true;
     return true;
   }
 
@@ -93,23 +107,26 @@ export class StochasticIndicator implements Indicator {
       if (this._coldBuf.length < this.warmupPeriod()) return null;
       this.seed(this._coldBuf);
       this._coldBuf = [];
+      if (!this._ready) return null;
       return { value: this._value!, prev: null };
     }
 
-    // Update OHLCV window
-    this._ohlcvWindow = [...this._ohlcvWindow.slice(1), candle];
+    // Update candle window (slide by 1)
+    this._candleWindow = [...this._candleWindow.slice(1), candle];
 
-    // Raw %K
-    const rawK        = this._rawK(this._ohlcvWindow);
-    this._kWindow     = [...this._kWindow.slice(-(this.smoothK - 1)), rawK];
-    const smoothedK   = this._sma(this._kWindow);
+    // Compute new rawK
+    const rawK = this._rawK(this._candleWindow);
 
-    // %D
-    this._dWindow     = [...this._dWindow.slice(-(this.periodD - 1)), smoothedK];
-    const d           = this._sma(this._dWindow);
+    // Update rawK window and compute smoothed %K
+    this._rawKWindow = [...this._rawKWindow.slice(-(this.smoothK - 1)), rawK];
+    const smoothedK  = this._sma(this._rawKWindow);
 
-    this._prev        = this._value;
-    this._value       = { k: smoothedK, d };
+    // Update %K window and compute %D
+    this._kWindow = [...this._kWindow.slice(-(this.periodD - 1)), smoothedK];
+    const d       = this._sma(this._kWindow);
+
+    this._prev  = this._value;
+    this._value = { k: smoothedK, d };
     return { value: this._value, prev: this._prev };
   }
 }
