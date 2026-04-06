@@ -219,7 +219,7 @@ export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
 export async function getCandles(
   symbol:    string,
   timeframe: string,
-  limit      = 5000,
+  limit      = 500,
   provider   = 'binance',
   category   = 'crypto',
   market     = 'futures',
@@ -230,33 +230,22 @@ export async function getCandles(
   );
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
 
-  const json = await res.json() as {
-    data: Array<{
-      open_time:              number;
-      open:                   string;
-      high:                   string;
-      low:                    string;
-      close:                  string;
-      volume:                 string;
-      quote_volume:           string;
-      count:                  string;
-      taker_buy_volume:       string;
-      taker_buy_quote_volume: string;
-    }>;
-  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const json = await res.json() as { data: any[] };
 
   // Map backend response to CandleBar — sort ascending (oldest first for chart rendering)
   const candles = json.data
-    .map((d) => ({
-      openTime:  d.open_time,
-      closeTime: d.open_time + 59_999, // approximate close time
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    .map((d: any) => ({
+      openTime:  Number(d.open_time),
+      closeTime: Number(d.open_time),
       open:      parseFloat(d.open),
       high:      parseFloat(d.high),
       low:       parseFloat(d.low),
       close:     parseFloat(d.close),
       volume:    parseFloat(d.volume),
     }))
-    .sort((a, b) => a.openTime - b.openTime);
+    .sort((a: CandleBar, b: CandleBar) => a.openTime - b.openTime);
   console.log('getCandles result:', candles.length, 'first:', candles[0]?.openTime, 'last:', candles[candles.length - 1]?.openTime);
   return candles;
 }

@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import express from 'express';
 import {
-  getAggregatedCandles,
-  bulkInsertCandles1m,
+  getCandles,
+  bulkInsertCandles,
 } from '../../persistence/repositories/candleRepo';
 
 export const candleRouter = Router();
@@ -10,7 +10,7 @@ export const candleRouter = Router();
 const VALID_CATEGORIES = ['crypto', 'stocks', 'forex', 'commodities'];
 const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda'];
 const VALID_MARKETS    = ['spot', 'futures', 'margin', 'cfd'];
-const VALID_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
+const VALID_TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
 const MAX_LIMIT        = 5000;
 const DEFAULT_LIMIT    = 5000;
@@ -73,7 +73,7 @@ candleRouter.post(
         const batch = rows.slice(i, i + IMPORT_BATCH_SIZE);
         const candles = batch.map((r) => ({
           symbol:               sym,
-          interval:             '1m',
+          interval:             '1h',
           isClosed:             true,
           openTime:             Number(r.open_time),
           closeTime:            Number(r.close_time),
@@ -87,7 +87,7 @@ candleRouter.post(
           takerBuyVolume:       parseFloat(r.taker_buy_volume),
           takerBuyQuoteVolume:  parseFloat(r.taker_buy_quote_volume),
         }));
-        await bulkInsertCandles1m(candles, provider, category, market);
+        await bulkInsertCandles(candles, provider, category, market);
         inserted += batch.length;
       }
 
@@ -105,7 +105,7 @@ candleRouter.post(
  * GET /candles/:category/:provider/:market/:symbol/:timeframe?limit=100&page=1
  *
  * Returns aggregated OHLCV candles for any supported timeframe.
- * All data is derived from candles_1m via SQL bucketing — no separate tables.
+ * All data is served from the unified `candles` table (timeframe column).
  *
  * Path params:
  *   category  — asset class: crypto | stocks | forex | commodities
@@ -156,7 +156,7 @@ candleRouter.get(
     const offset  = (page - 1) * limit;
 
     try {
-      const { total, data } = await getAggregatedCandles(
+      const { total, data } = await getCandles(
         category, provider, market, symbol, timeframe, limit, offset,
       );
       res.json({
@@ -169,7 +169,7 @@ candleRouter.get(
         page,
         limit,
         data: data.map((r) => ({
-          open_time:              new Date(r.bucket).getTime(),
+          open_time:              Number(r.open_time),
           open:                   r.open,
           high:                   r.high,
           low:                    r.low,

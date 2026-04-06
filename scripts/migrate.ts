@@ -13,6 +13,10 @@ async function run(): Promise<void> {
   const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 10_000 });
 
   try {
+    // ── 0. Drop legacy candles_1m table (one-time cleanup) ───────────────────
+    await pool.query('DROP TABLE IF EXISTS candles_1m CASCADE;');
+    console.log('▶  Dropped legacy candles_1m table (if existed).');
+
     // ── 1. Apply base schema (CREATE TABLE IF NOT EXISTS — never drops data) ──
     const schemaPath = path.resolve(process.cwd(), 'migrations/schema.sql');
     const sql = fs.readFileSync(schemaPath, 'utf-8');
@@ -23,10 +27,6 @@ async function run(): Promise<void> {
     // ── 2. Idempotent column migrations ───────────────────────────────────────
     // Append ALTER TABLE lines here when adding new columns in the future.
     // Pattern:  ALTER TABLE <table> ADD COLUMN IF NOT EXISTS <col> <type> <constraints>;
-    // Example (do not remove — shows the pattern):
-    //   await pool.query(`ALTER TABLE candles_1m ADD COLUMN IF NOT EXISTS my_new_col NUMERIC;`);
-    //
-    // Current candles_1m columns are final — no ALTERs needed at this time.
     console.log('▶  Column migrations: nothing to apply.');
 
     console.log('\n🎉  Done.');

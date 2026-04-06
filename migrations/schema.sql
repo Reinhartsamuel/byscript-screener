@@ -87,12 +87,13 @@ CREATE TABLE IF NOT EXISTS screener_telegram_deliveries (
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ─── Candles 1m ───────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS candles_1m (
+-- ─── Candles ──────────────────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS candles (
   category               VARCHAR(20)  NOT NULL,
   provider               VARCHAR(20)  NOT NULL,
   market                 VARCHAR(10)  NOT NULL,
   symbol                 VARCHAR(20)  NOT NULL,
+  timeframe              VARCHAR(5)   NOT NULL,
   open_time              BIGINT       NOT NULL,
   close_time             BIGINT       NOT NULL,
   open                   NUMERIC      NOT NULL,
@@ -104,8 +105,8 @@ CREATE TABLE IF NOT EXISTS candles_1m (
   count                  INTEGER      NOT NULL,
   taker_buy_volume       NUMERIC      NOT NULL,
   taker_buy_quote_volume NUMERIC      NOT NULL,
-  UNIQUE (category, provider, market, symbol, open_time)
+  UNIQUE (category, provider, market, symbol, timeframe, open_time)
 );
 
-CREATE INDEX IF NOT EXISTS idx_candles_1m_sym_time
-  ON candles_1m (category, provider, market, symbol, open_time DESC);
+CREATE INDEX IF NOT EXISTS idx_candles_lookup
+  ON candles (category, provider, market, symbol, timeframe, open_time DESC);

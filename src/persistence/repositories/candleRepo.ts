@@ -1,29 +1,23 @@
 /**
  * candleRepo — persistence layer for OHLCV candle data.
  *
- * Storage layout (TimescaleDB):
- *   candles_1m      — raw 1m hypertable, written by BinanceMultiFeed on every close
- *   candles_5m  }
- *   candles_15m }   — continuous aggregates, auto-refreshed by TimescaleDB workers
- *   candles_30m }
- *   candles_1h  }
- *   candles_4h  }
- *   candles_1d  }
- *   candles_1w  }
+ * Storage layout:
+ *   candles — unified table with a `timeframe` column.
+ *             1h candles are written live by BinanceMultiFeed.
+ *             4h / 1d / 1w are aggregated at query time via SQL bucketing.
  *
  * All public functions are no-ops when Postgres is disabled.
  */
 
 import { query, isPostgresEnabled } from '../db';
-import { AggregatedCandle, Candle } from '../../feed/types';
+import { Candle } from '../../feed/types';
 import { logger } from '../../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface CandleRow {
-  symbol:                 string;
-  open_time:              Date;
-  close_time:             Date;
+  open_time:              number;   // BIGINT epoch ms (comes back as string from pg at runtime)
+  close_time:             number;   // BIGINT epoch ms
   open:                   string;   // NUMERIC comes back as string from pg
   high:                   string;
   low:                    string;
@@ -35,26 +29,14 @@ export interface CandleRow {
   taker_buy_quote_volume: string;
 }
 
-/** Map timeframe string to the correct table / view name. */
-export const TIMEFRAME_TABLE: Record<string, string> = {
-  '1m':  'candles_1m',
-  '5m':  'candles_5m',
-  '15m': 'candles_15m',
-  '30m': 'candles_30m',
-  '1h':  'candles_1h',
-  '4h':  'candles_4h',
-  '1d':  'candles_1d',
-  '1w':  'candles_1w',
-};
-
 // ─── Write ────────────────────────────────────────────────────────────────────
 
 /**
- * Insert a single closed 1m candle.
- * provider is required — must be explicitly passed by the caller (e.g. 'binance').
- * ON CONFLICT DO NOTHING: duplicate candles (e.g. on reconnect) are silently skipped.
+ * Insert a single closed candle.
+ * timeframe is taken from candle.interval (e.g. '1h').
+ * ON CONFLICT DO NOTHING: duplicates (e.g. on reconnect) are silently skipped.
  */
-export async function insertCandle1m(
+export async function insertCandle(
   candle:   Candle,
   provider: string,
   category  = 'crypto',
@@ -63,17 +45,19 @@ export async function insertCandle1m(
   if (!isPostgresEnabled()) return;
 
   await query(
-    `INSERT INTO candles_1m
-       (category, provider, market, symbol, open_time, close_time,
+    `INSERT INTO candles
+       (category, provider, market, symbol, timeframe,
+        open_time, close_time,
         open, high, low, close, volume,
         quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     ON CONFLICT (category, provider, market, symbol, open_time) DO NOTHING`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+     ON CONFLICT (category, provider, market, symbol, timeframe, open_time) DO NOTHING`,
     [
       category.toLowerCase(),
       provider.toLowerCase(),
       market.toLowerCase(),
       candle.symbol.toUpperCase(),
+      candle.interval,
       candle.openTime,
       candle.closeTime,
       candle.open,
@@ -90,11 +74,10 @@ export async function insertCandle1m(
 }
 
 /**
- * Bulk insert candles — used by gap recovery for high-throughput ingestion.
- * provider defaults to 'binance' so existing callers need no changes.
- * ON CONFLICT DO NOTHING: duplicates are silently skipped.
+ * Bulk insert candles — used by gap recovery and the import API.
+ * Simple for-loop so each row benefits from ON CONFLICT DO NOTHING.
  */
-export async function bulkInsertCandles1m(
+export async function bulkInsertCandles(
   candles:  Candle[],
   provider  = 'binance',
   category  = 'crypto',
@@ -102,138 +85,34 @@ export async function bulkInsertCandles1m(
 ): Promise<void> {
   if (!isPostgresEnabled() || candles.length === 0) return;
 
-  const cat                  = category.toLowerCase();
-  const prov                 = provider.toLowerCase();
-  const mkt                  = market.toLowerCase();
-  const categories           = candles.map(() => cat);
-  const providers            = candles.map(() => prov);
-  const markets              = candles.map(() => mkt);
-  const symbols              = candles.map((c) => c.symbol.toUpperCase());
-  const openTimes            = candles.map((c) => c.openTime);
-  const closeTimes           = candles.map((c) => c.closeTime);
-  const opens                = candles.map((c) => c.open);
-  const highs                = candles.map((c) => c.high);
-  const lows                 = candles.map((c) => c.low);
-  const closes               = candles.map((c) => c.close);
-  const volumes              = candles.map((c) => c.volume);
-  const quoteVolumes         = candles.map((c) => c.quoteVolume);
-  const counts               = candles.map((c) => c.count);
-  const takerBuyVolumes      = candles.map((c) => c.takerBuyVolume);
-  const takerBuyQuoteVolumes = candles.map((c) => c.takerBuyQuoteVolume);
-
-  await query(
-    `INSERT INTO candles_1m
-       (category, provider, market, symbol, open_time, close_time,
-        open, high, low, close, volume,
-        quote_volume, count, taker_buy_volume, taker_buy_quote_volume)
-     SELECT * FROM unnest(
-       $1::varchar[],
-       $2::varchar[],
-       $3::varchar[],
-       $4::varchar[],
-       $5::bigint[],
-       $6::bigint[],
-       $7::numeric[],
-       $8::numeric[],
-       $9::numeric[],
-       $10::numeric[],
-       $11::numeric[],
-       $12::numeric[],
-       $13::integer[],
-       $14::numeric[],
-       $15::numeric[]
-     )
-     ON CONFLICT (category, provider, market, symbol, open_time) DO NOTHING`,
-    [
-      categories, providers, markets, symbols, openTimes, closeTimes,
-      opens, highs, lows, closes, volumes,
-      quoteVolumes, counts, takerBuyVolumes, takerBuyQuoteVolumes,
-    ],
-  );
+  for (const candle of candles) {
+    await insertCandle(candle, provider, category, market);
+  }
 }
 
 // ─── Read ─────────────────────────────────────────────────────────────────────
 
-export interface RawCandlePage {
-  total:  number;
-  rows:   CandleRow[];
-}
-
-/**
- * Paginated fetch of raw 1m candles for a symbol.
- * Ordered newest → oldest (open_time DESC) to match CSV export convention.
- * page is 1-indexed.
- */
-export async function getRawCandles1m(
-  symbol: string,
-  limit:  number,
-  page:   number,
-): Promise<RawCandlePage> {
-  if (!isPostgresEnabled()) return { total: 0, rows: [] };
-
-  const offset = (page - 1) * limit;
-
-  const [countRows, dataRows] = await Promise.all([
-    query<{ total: string }>(
-      `SELECT COUNT(*) AS total FROM candles_1m WHERE symbol = $1`,
-      [symbol],
-    ),
-    query<CandleRow>(
-      `SELECT symbol, open_time, close_time, open, high, low, close, volume,
-              quote_volume, count, taker_buy_volume, taker_buy_quote_volume
-       FROM candles_1m
-       WHERE symbol = $1
-       ORDER BY open_time DESC
-       LIMIT $2 OFFSET $3`,
-      [symbol, limit, offset],
-    ),
-  ]);
-
-  return {
-    total: parseInt(countRows[0]?.total ?? '0', 10),
-    rows:  dataRows,
-  };
-}
-
-// ─── Aggregated candles (all timeframes derived from candles_1m) ──────────────
-
-/**
- * Timeframe → bucket size in seconds.
- * Used for epoch-based bucketing in getAggregatedCandles().
- */
-const TIMEFRAME_SECONDS: Record<string, number> = {
-  '1m':  60,
-  '5m':  300,
-  '15m': 900,
-  '30m': 1_800,
-  '1h':  3_600,
-  '4h':  14_400,
-  '1d':  86_400,
-  '1w':  604_800,
+const TIMEFRAME_BUCKET_SECS: Record<string, number> = {
+  '4h': 14_400,
+  '1d': 86_400,
+  '1w': 604_800,
 };
 
-export const VALID_AGG_TIMEFRAMES = Object.keys(TIMEFRAME_SECONDS);
-
-export interface AggregatedCandlePage {
+export interface CandlePage {
   total: number;
-  data:  AggregatedCandle[];
+  data:  CandleRow[];
 }
 
 /**
- * Aggregate candles_1m into any supported timeframe using plain SQL.
- * Works on standard PostgreSQL — no TimescaleDB required.
+ * Paginated fetch of OHLCV candles for any supported timeframe.
  *
- * Bucket boundaries are epoch-aligned (UTC floor division), e.g.:
- *   5m  → 00:00, 00:05, 00:10 …
- *   4h  → 00:00, 04:00, 08:00 …
+ *   1h  — direct query against the `candles` table (timeframe = '1h')
+ *   4h / 1d / 1w — aggregated at query time from stored '1h' rows
+ *                  using integer-division epoch bucketing (UTC-aligned)
  *
- * open  = open of the first 1m candle in the bucket
- * close = close of the last  1m candle in the bucket
- * high  = MAX(high)  across all 1m candles in the bucket
- * low   = MIN(low)   across all 1m candles in the bucket
- * *_volume, count = SUM of all 1m candles in the bucket
+ * Returns rows ordered newest → oldest (open_time DESC) with total count for pagination.
  */
-export async function getAggregatedCandles(
+export async function getCandles(
   category:  string,
   provider:  string,
   market:    string,
@@ -241,117 +120,120 @@ export async function getAggregatedCandles(
   timeframe: string,
   limit:     number,
   offset:    number,
-): Promise<AggregatedCandlePage> {
+): Promise<CandlePage> {
   if (!isPostgresEnabled()) return { total: 0, data: [] };
-
-  const bucketSecs = TIMEFRAME_SECONDS[timeframe];
-  if (!bucketSecs) throw new Error(`Unsupported timeframe: ${timeframe}`);
 
   const cat  = category.toLowerCase();
   const prov = provider.toLowerCase();
   const mkt  = market.toLowerCase();
   const sym  = symbol.toUpperCase();
 
-  // Count distinct buckets for pagination.
-  // open_time is BIGINT (epoch ms) — divide by 1000 to get seconds before bucketing.
-  const countRows = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total
-     FROM (
-       SELECT floor(open_time / 1000.0 / $1)
-       FROM candles_1m
-       WHERE category = $2 AND provider = $3 AND market = $4 AND symbol = $5
-       GROUP BY 1
-     ) t`,
-    [bucketSecs, cat, prov, mkt, sym],
-  );
-  const total = parseInt(countRows[0]?.total ?? '0', 10);
+  if (timeframe === '1h') {
+    // ── Direct 1h query ─────────────────────────────────────────────────────
+    const rows = await query<CandleRow & { total_count: string }>(
+      `SELECT open_time, close_time,
+              open, high, low, close, volume,
+              quote_volume, count,
+              taker_buy_volume, taker_buy_quote_volume,
+              COUNT(*) OVER () AS total_count
+       FROM candles
+       WHERE category = $1 AND provider = $2 AND market = $3
+         AND symbol = $4 AND timeframe = '1h'
+       ORDER BY open_time DESC
+       LIMIT $5 OFFSET $6`,
+      [cat, prov, mkt, sym, limit, offset],
+    );
 
-  if (total === 0) return { total: 0, data: [] };
+    const total = rows.length > 0 ? parseInt(rows[0]!.total_count, 10) : 0;
+    return { total, data: rows };
+  }
 
-  // Aggregate OHLCV per bucket; JOIN back to candles_1m to get open (first) and close (last).
-  const dataRows = await query<AggregatedCandle>(
-    `WITH agg AS (
+  // ── Aggregated timeframes (4h / 1d / 1w) ──────────────────────────────────
+  const bucketSecs = TIMEFRAME_BUCKET_SECS[timeframe];
+  if (!bucketSecs) throw new Error(`Unsupported timeframe: ${timeframe}`);
+
+  const rows = await query<{
+    open_time:              string;
+    close_time:             string;
+    open:                   string;
+    high:                   string;
+    low:                    string;
+    close:                  string;
+    volume:                 string;
+    quote_volume:           string;
+    count:                  number;
+    taker_buy_volume:       string;
+    taker_buy_quote_volume: string;
+    total_count:            string;
+  }>(
+    `WITH buckets AS (
        SELECT
-         to_timestamp(floor(open_time / 1000.0 / $1) * $1) AS bucket,
-         MIN(open_time) AS first_time,
-         MAX(open_time) AS last_time,
-         MAX(high)                    AS high,
-         MIN(low)                     AS low,
-         SUM(volume)                  AS volume,
-         SUM(quote_volume)            AS quote_volume,
-         SUM(count)::text             AS count,
-         SUM(taker_buy_volume)        AS taker_buy_volume,
-         SUM(taker_buy_quote_volume)  AS taker_buy_quote_volume
-       FROM candles_1m
-       WHERE category = $2 AND provider = $3 AND market = $4 AND symbol = $5
-       GROUP BY 1
+         (open_time / ($1::bigint * 1000)) * ($1::bigint * 1000) AS bucket_ms,
+         MIN(open_time)                   AS first_time,
+         MAX(open_time)                   AS last_time,
+         MAX(high::numeric)               AS high,
+         MIN(low::numeric)                AS low,
+         SUM(volume::numeric)             AS volume,
+         SUM(quote_volume::numeric)       AS quote_volume,
+         SUM(count)::integer              AS count,
+         SUM(taker_buy_volume::numeric)   AS taker_buy_volume,
+         SUM(taker_buy_quote_volume::numeric) AS taker_buy_quote_volume,
+         COUNT(*) OVER ()                 AS total_count
+       FROM candles
+       WHERE category = $2 AND provider = $3 AND market = $4
+         AND symbol = $5 AND timeframe = '1h'
+       GROUP BY bucket_ms
      )
      SELECT
-       agg.bucket,
+       b.bucket_ms                          AS open_time,
+       (b.bucket_ms + $1::bigint * 1000 - 1) AS close_time,
        fo.open,
-       agg.high,
-       agg.low,
+       b.high,
+       b.low,
        lc.close,
-       agg.volume,
-       agg.quote_volume,
-       agg.count,
-       agg.taker_buy_volume,
-       agg.taker_buy_quote_volume
-     FROM agg
-     JOIN candles_1m fo ON fo.category = $2 AND fo.provider = $3 AND fo.market = $4
-                        AND fo.symbol = $5 AND fo.open_time = agg.first_time
-     JOIN candles_1m lc ON lc.category = $2 AND lc.provider = $3 AND lc.market = $4
-                        AND lc.symbol = $5 AND lc.open_time = agg.last_time
-     ORDER BY agg.bucket DESC
+       b.volume,
+       b.quote_volume,
+       b.count,
+       b.taker_buy_volume,
+       b.taker_buy_quote_volume,
+       b.total_count
+     FROM buckets b
+     JOIN candles fo
+       ON fo.category = $2 AND fo.provider = $3 AND fo.market = $4
+      AND fo.symbol   = $5 AND fo.timeframe = '1h'
+      AND fo.open_time = b.first_time
+     JOIN candles lc
+       ON lc.category = $2 AND lc.provider = $3 AND lc.market = $4
+      AND lc.symbol   = $5 AND lc.timeframe = '1h'
+      AND lc.open_time = b.last_time
+     ORDER BY b.bucket_ms DESC
      LIMIT $6 OFFSET $7`,
     [bucketSecs, cat, prov, mkt, sym, limit, offset],
   );
 
-  return { total, data: dataRows };
-}
-
-/**
- * Fetch the last `limit` closed candles for a symbol + timeframe.
- * Returns rows ordered oldest → newest (ready for EMA calculation).
- * Maps timeframe to the correct table/view automatically.
- */
-export async function fetchCandles(
-  symbol:    string,
-  timeframe: string,
-  limit:     number,
-  before?:   Date,
-): Promise<CandleRow[]> {
-  if (!isPostgresEnabled()) return [];
-
-  const table = TIMEFRAME_TABLE[timeframe];
-  if (!table) {
-    logger.warn(`[CandleRepo] Unknown timeframe: ${timeframe}`);
-    return [];
-  }
-
-  const rows = before
-    ? await query<CandleRow>(
-        `SELECT * FROM ${table}
-         WHERE symbol = $1 AND open_time < $2
-         ORDER BY open_time DESC
-         LIMIT $3`,
-        [symbol, before, limit],
-      )
-    : await query<CandleRow>(
-        `SELECT * FROM ${table}
-         WHERE symbol = $1
-         ORDER BY open_time DESC
-         LIMIT $2`,
-        [symbol, limit],
-      );
-
-  // Reverse to get oldest → newest order (needed for EMA seed)
-  return rows.reverse();
+  const total = rows.length > 0 ? parseInt(rows[0]!.total_count, 10) : 0;
+  return {
+    total,
+    data: rows.map((r) => ({
+      open_time:              Number(r.open_time),
+      close_time:             Number(r.close_time),
+      open:                   r.open,
+      high:                   r.high,
+      low:                    r.low,
+      close:                  r.close,
+      volume:                 r.volume,
+      quote_volume:           r.quote_volume,
+      count:                  r.count,
+      taker_buy_volume:       r.taker_buy_volume,
+      taker_buy_quote_volume: r.taker_buy_quote_volume,
+    })),
+  };
 }
 
 /**
  * Fetch close prices only — lightweight version for EMA seeding.
  * Returns oldest → newest.
+ * Called by AssetEngine and scanner — signature unchanged.
  */
 export async function fetchCloses(
   symbol:    string,
@@ -360,58 +242,18 @@ export async function fetchCloses(
 ): Promise<number[]> {
   if (!isPostgresEnabled()) return [];
 
-  const table = TIMEFRAME_TABLE[timeframe];
-  if (!table) return [];
-
   const rows = await query<{ close: string }>(
-    `SELECT close FROM ${table}
-     WHERE symbol = $1
+    `SELECT close FROM candles
+     WHERE symbol = $1 AND timeframe = $2
      ORDER BY open_time DESC
-     LIMIT $2`,
-    [symbol, limit],
+     LIMIT $3`,
+    [symbol.toUpperCase(), timeframe, limit],
   );
 
   return rows.map((r) => parseFloat(r.close)).reverse();
 }
 
-/**
- * Get the most recent closed candle for a symbol + timeframe.
- * Returns null if no candles exist yet.
- */
-export async function getLatestCandle(
-  symbol:    string,
-  timeframe: string,
-): Promise<CandleRow | null> {
-  if (!isPostgresEnabled()) return null;
-
-  const table = TIMEFRAME_TABLE[timeframe];
-  if (!table) return null;
-
-  const rows = await query<CandleRow>(
-    `SELECT * FROM ${table}
-     WHERE symbol = $1
-     ORDER BY open_time DESC
-     LIMIT 1`,
-    [symbol],
-  );
-
-  return rows[0] ?? null;
-}
-
-/**
- * Count of stored 1m candles per symbol — used for health checks / status.
- */
-export async function getCandleCounts(): Promise<Record<string, number>> {
-  if (!isPostgresEnabled()) return {};
-
-  const rows = await query<{ symbol: string; count: string }>(
-    `SELECT symbol, COUNT(*) AS count
-     FROM candles_1m
-     GROUP BY symbol`,
-  );
-
-  return Object.fromEntries(rows.map((r) => [r.symbol, parseInt(r.count, 10)]));
-}
+// ─── Inventory ────────────────────────────────────────────────────────────────
 
 export interface CandleInventoryRow {
   timeframe: string;
@@ -423,38 +265,40 @@ export interface CandleInventoryRow {
 }
 
 /**
- * Full candle inventory — count + oldest + newest per symbol per timeframe.
- * Queries all 8 tables (1m hypertable + 7 continuous aggregates) in parallel.
+ * Candle inventory — count + oldest + newest per symbol per timeframe.
+ * Queries the unified `candles` table grouped by timeframe + symbol.
  */
 export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
   if (!isPostgresEnabled()) return [];
 
-  const entries = Object.entries(TIMEFRAME_TABLE);
-  const results = await Promise.all(
-    entries.map(async ([timeframe, table]) => {
-      try {
-        const rows = await query<{ symbol: string; count: string; oldest: Date | null; newest: Date | null }>(
-          `SELECT symbol,
-                  COUNT(*)     AS count,
-                  MIN(open_time) AS oldest,
-                  MAX(open_time) AS newest
-           FROM ${table}
-           GROUP BY symbol
-           ORDER BY symbol`,
-        );
-        return rows.map((r) => ({
-          timeframe,
-          table,
-          symbol:  r.symbol,
-          count:   parseInt(r.count, 10),
-          oldest:  r.oldest ? new Date(r.oldest).toISOString() : null,
-          newest:  r.newest ? new Date(r.newest).toISOString() : null,
-        }));
-      } catch {
-        return [] as CandleInventoryRow[];
-      }
-    }),
-  );
+  try {
+    const rows = await query<{
+      timeframe: string;
+      symbol:    string;
+      count:     string;
+      oldest:    string | null;
+      newest:    string | null;
+    }>(
+      `SELECT timeframe,
+              symbol,
+              COUNT(*)           AS count,
+              MIN(open_time)::text AS oldest,
+              MAX(open_time)::text AS newest
+       FROM candles
+       GROUP BY timeframe, symbol
+       ORDER BY timeframe, symbol`,
+    );
 
-  return results.flat();
+    return rows.map((r) => ({
+      timeframe: r.timeframe,
+      table:     'candles',
+      symbol:    r.symbol,
+      count:     parseInt(r.count, 10),
+      oldest:    r.oldest ?? null,
+      newest:    r.newest ?? null,
+    }));
+  } catch (err) {
+    logger.warn('[CandleRepo] getCandleInventory failed:', err);
+    return [];
+  }
 }

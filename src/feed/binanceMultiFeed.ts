@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { Candle } from './types';
 import { ScanPair } from '../config/scanPairs';
 import { appStatus } from '../server/app';
-import { insertCandle1m } from '../persistence/repositories/candleRepo';
+import { insertCandle } from '../persistence/repositories/candleRepo';
 import { logger } from '../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -57,18 +57,18 @@ const RECONNECT_MAX_MS  = 30_000;
 // ─── BinanceMultiFeed ─────────────────────────────────────────────────────────
 
 /**
- * Single combined-stream WebSocket that fans out closed 1m candles per symbol.
+ * Single combined-stream WebSocket that fans out closed 1h candles per symbol.
  *
  * Architecture:
  *   1. Each AssetEngine registers ONE callback via getRoutedFeed(symbol, ...).start()
  *   2. Call BinanceMultiFeed.start() once — connects WS directly (no REST bootstrap)
- *   3. Every incoming closed 1m kline is fanned out to all handlers for that symbol
+ *   3. Every incoming closed 1h kline is fanned out to all handlers for that symbol
  *
- * Candle history / indicator seeding is handled by AssetEngine from TimescaleDB.
+ * Candle history / indicator seeding is handled by AssetEngine from Postgres.
  * Gap recovery (missed candles during downtime) is handled by gapRecovery.ts at startup.
  *
  * Registry key: lowercase symbol (e.g. "btcusdt")
- * WS streams:   one @kline_1m per unique symbol
+ * WS streams:   one @kline_1h per unique symbol
  */
 const HEARTBEAT_INTERVAL_MS = 30_000; // send ping every 30s
 const HEARTBEAT_TIMEOUT_MS  = 10_000; // expect pong within 10s
@@ -122,7 +122,7 @@ export class BinanceMultiFeed {
   start(): void {
     const uniqueSymbols = this.uniqueSymbols();
     logger.info(
-      `[BinanceMultiFeed] Starting — ${uniqueSymbols.length} unique symbol(s), 1m stream per symbol`,
+      `[BinanceMultiFeed] Starting — ${uniqueSymbols.length} unique symbol(s), 1h stream per symbol`,
     );
     this.connect(uniqueSymbols);
   }
@@ -162,11 +162,11 @@ export class BinanceMultiFeed {
   private connect(symbols: string[]): void {
     if (this.destroyed) return;
 
-    const streamPath = symbols.map((s) => `${s.toLowerCase()}@kline_1m`).join('/');
+    const streamPath = symbols.map((s) => `${s.toLowerCase()}@kline_1h`).join('/');
     const wsUrl      = `${this.opts.wsUrl}/${streamPath}`;
 
     logger.info(
-      `[BinanceMultiFeed] Connecting combined stream — ${symbols.length} symbol(s) (1m only)`,
+      `[BinanceMultiFeed] Connecting combined stream — ${symbols.length} symbol(s) (1h only)`,
     );
 
     const ws = new WebSocket(wsUrl);
@@ -236,7 +236,7 @@ export class BinanceMultiFeed {
       logger.info(`[BinanceMultiFeed] Inserting closed candle: ${candle.symbol} ${candle.closeTime}`);
 
       // 4. Persist — log success or failure explicitly
-      insertCandle1m(candle, 'binance', 'crypto', 'futures')
+      insertCandle(candle, 'binance', 'crypto', 'futures')
         .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
 
