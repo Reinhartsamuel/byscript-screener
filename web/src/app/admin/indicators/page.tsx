@@ -39,6 +39,7 @@ interface CandleRow {
   high:       string;
   low:        string;
   close:      string;
+  volume?:    string;
 }
 
 interface IndicatorPoint {
@@ -49,6 +50,39 @@ interface IndicatorPoint {
 const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 const API = process.env.NEXT_PUBLIC_BACKEND_URL ?? '';
 
+// ─── Formatters ───────────────────────────────────────────────────────────────
+
+function fmtPrice(v: number): string {
+  return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtPct(v: number): string { return v.toFixed(2); }
+function fmtAtr(v: number): string { return v.toFixed(4); }
+function fmtVol(v: number): string {
+  return v.toLocaleString('en-US', { maximumFractionDigits: 3 });
+}
+function fmtDate(ms: number): string {
+  const d      = new Date(ms);
+  const day    = String(d.getUTCDate()).padStart(2, '0');
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const mon    = months[d.getUTCMonth()];
+  const yr     = String(d.getUTCFullYear()).slice(-2);
+  const hr     = String(d.getUTCHours()).padStart(2, '0');
+  const min    = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${mon} '${yr}  ${hr}:${min}`;
+}
+function buildLabel(type: string, params: Record<string, string>): string {
+  switch (type) {
+    case 'ema':        return `EMA(${params['length'] ?? 9})`;
+    case 'sma':        return `SMA(${params['length'] ?? 9})`;
+    case 'rsi':        return `RSI(${params['length'] ?? 14})`;
+    case 'macd':       return 'MACD';
+    case 'bb':         return 'BB';
+    case 'atr':        return `ATR(${params['length'] ?? 14})`;
+    case 'stochastic': return 'Stoch';
+    default:           return type.toUpperCase();
+  }
+}
+
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
 function toTime(ms: number): Time {
@@ -58,14 +92,25 @@ function toTime(ms: number): Time {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function IndicatorsPage() {
-  const [definitions, setDefinitions]     = useState<IndicatorDef[]>([]);
-  const [selectedType, setSelectedType]   = useState('ema');
-  const [paramValues, setParamValues]     = useState<Record<string, string>>({});
-  const [symbol, setSymbol]               = useState('BTCUSDT');
-  const [timeframe, setTimeframe]         = useState('1h');
-  const [limit, setLimit]                 = useState(200);
-  const [loading, setLoading]             = useState(false);
-  const [error, setError]                 = useState<string | null>(null);
+  const [definitions, setDefinitions]         = useState<IndicatorDef[]>([]);
+  const [selectedType, setSelectedType]       = useState('ema');
+  const [paramValues, setParamValues]         = useState<Record<string, string>>({});
+  const [symbol, setSymbol]                   = useState('BTCUSDT');
+  const [timeframe, setTimeframe]             = useState('1h');
+  const [limit, setLimit]                     = useState(200);
+  const [loading, setLoading]                 = useState(false);
+  const [error, setError]                     = useState<string | null>(null);
+
+  // Data window state
+  const [hoveredCandle, setHoveredCandle]         = useState<CandleRow | null>(null);
+  const [hoveredIndicator, setHoveredIndicator]   = useState<IndicatorPoint | null>(null);
+  const [activeType, setActiveType]               = useState('');
+  const [activeParams, setActiveParams]           = useState<Record<string, string>>({});
+  const [hasData, setHasData]                     = useState(false);
+
+  // Refs for crosshair handler (avoids stale closures)
+  const candlesRef  = useRef<CandleRow[]>([]);
+  const indDataRef  = useRef<IndicatorPoint[]>([]);
 
   const mainRef    = useRef<HTMLDivElement>(null);
   const oscRef     = useRef<HTMLDivElement>(null);
@@ -123,6 +168,7 @@ export default function IndicatorsPage() {
   const calculate = useCallback(async () => {
     setError(null);
     setLoading(true);
+    setHasData(false);
     destroyCharts();
 
     try {
@@ -146,6 +192,17 @@ export default function IndicatorsPage() {
       if (!indRes.ok) throw new Error('Failed to calculate indicator');
       const indData: IndicatorPoint[] = await indRes.json();
 
+      // Store in refs for crosshair handler
+      candlesRef.current = candles;
+      indDataRef.current = indData;
+
+      // Seed data window with last point
+      setHoveredCandle(candles[candles.length - 1] ?? null);
+      setHoveredIndicator(indData[indData.length - 1] ?? null);
+      setActiveType(selectedType);
+      setActiveParams({ ...paramValues });
+      setHasData(true);
+
       // Determine display mode
       const isOscillator = ['rsi', 'macd', 'stochastic', 'atr'].includes(selectedType);
 
@@ -158,6 +215,22 @@ export default function IndicatorsPage() {
       });
       mainChart.current = mc;
 
+      // Crosshair handler
+      mc.subscribeCrosshairMove((param) => {
+        const cs = candlesRef.current;
+        const ds = indDataRef.current;
+        if (!param.time) {
+          setHoveredCandle(cs[cs.length - 1] ?? null);
+          setHoveredIndicator(ds[ds.length - 1] ?? null);
+          return;
+        }
+        const timeSec  = param.time as number;
+        const candle   = cs.find((c) => Math.floor(Number(c.open_time) / 1000) === timeSec) ?? null;
+        const indPoint = ds.find((d) => Math.floor(d.openTime / 1000) === timeSec) ?? null;
+        setHoveredCandle(candle);
+        setHoveredIndicator(indPoint);
+      });
+
       // Candlestick series
       const cs = mc.addCandlestickSeries({
         upColor:   '#22c55e', downColor: '#ef4444',
@@ -165,7 +238,7 @@ export default function IndicatorsPage() {
         wickUpColor:   '#22c55e', wickDownColor:   '#ef4444',
       });
       cs.setData(candles.map((c) => ({
-        time:  toTime(c.open_time),
+        time:  toTime(Number(c.open_time)),
         open:  parseFloat(c.open),
         high:  parseFloat(c.high),
         low:   parseFloat(c.low),
@@ -210,7 +283,6 @@ export default function IndicatorsPage() {
           const line = oc.addLineSeries({ color: '#a78bfa', lineWidth: 2 });
           line.setData(indData.map((p) => ({ time: toTime(p.openTime), value: p.value as number } as LineData)));
           seriesRefs.current.push(line);
-          // Price lines at 70 / 30
           line.createPriceLine({ price: 70, color: '#ef4444', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '70' });
           line.createPriceLine({ price: 30, color: '#22c55e', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '30' });
 
@@ -274,10 +346,65 @@ export default function IndicatorsPage() {
 
   const isOscillator = ['rsi', 'macd', 'stochastic', 'atr'].includes(selectedType);
 
+  // ─── Data Window rows ─────────────────────────────────────────────────────
+
+  function renderIndicatorRows() {
+    if (!hoveredIndicator) return null;
+    const label = buildLabel(activeType, activeParams);
+    const v     = hoveredIndicator.value;
+
+    if (typeof v === 'number') {
+      const fmt = activeType === 'rsi' || activeType === 'stochastic'
+        ? fmtPct(v)
+        : activeType === 'atr'
+          ? fmtAtr(v)
+          : fmtPrice(v);
+      return (
+        <div className="flex justify-between gap-4">
+          <span className="text-xs text-[var(--text-muted)]">{label}</span>
+          <span className="text-xs font-mono text-[var(--text)] text-right">{fmt}</span>
+        </div>
+      );
+    }
+
+    const rec = v as Record<string, number>;
+    if (activeType === 'bb') {
+      return <>
+        {(['upper','middle','lower'] as const).map((k) => (
+          <div key={k} className="flex justify-between gap-4">
+            <span className="text-xs text-[var(--text-muted)]">BB {k.charAt(0).toUpperCase() + k.slice(1)}</span>
+            <span className="text-xs font-mono text-[var(--text)] text-right">{fmtPrice(rec[k] ?? 0)}</span>
+          </div>
+        ))}
+      </>;
+    }
+    if (activeType === 'macd') {
+      return <>
+        {([['macd','MACD'],['signal','Signal'],['histogram','Histogram']] as [string,string][]).map(([k, lbl]) => (
+          <div key={k} className="flex justify-between gap-4">
+            <span className="text-xs text-[var(--text-muted)]">{lbl}</span>
+            <span className="text-xs font-mono text-[var(--text)] text-right">{fmtPrice(rec[k] ?? 0)}</span>
+          </div>
+        ))}
+      </>;
+    }
+    if (activeType === 'stochastic') {
+      return <>
+        {([['k','%K'],['d','%D']] as [string,string][]).map(([k, lbl]) => (
+          <div key={k} className="flex justify-between gap-4">
+            <span className="text-xs text-[var(--text-muted)]">{lbl}</span>
+            <span className="text-xs font-mono text-[var(--text)] text-right">{fmtPct(rec[k] ?? 0)}</span>
+          </div>
+        ))}
+      </>;
+    }
+    return null;
+  }
+
   return (
     <div className="flex h-full gap-4 p-4">
       {/* Left panel */}
-      <div className="w-64 shrink-0 flex flex-col gap-4">
+      <div className="w-64 shrink-0 flex flex-col gap-4 overflow-y-auto">
         <div>
           <h2 className="text-sm font-semibold text-[var(--text)] mb-3">Indicator Inspector</h2>
         </div>
@@ -318,15 +445,7 @@ export default function IndicatorsPage() {
         {currentDef?.inputs.map((inp) => (
           <div key={inp.key} className="space-y-1">
             <label className="text-xs text-[var(--text-muted)]">{inp.label}</label>
-            {inp.type === 'select' ? (
-              <select
-                className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded px-2 py-1.5 text-sm text-[var(--text)]"
-                value={paramValues[inp.key] ?? String(inp.default)}
-                onChange={(e) => setParamValues((p) => ({ ...p, [inp.key]: e.target.value }))}
-              >
-                {inp.options?.map((o) => <option key={o}>{o}</option>)}
-              </select>
-            ) : inp.type === 'source' ? (
+            {inp.type === 'select' || inp.type === 'source' ? (
               <select
                 className="w-full bg-[var(--surface-2)] border border-[var(--border)] rounded px-2 py-1.5 text-sm text-[var(--text)]"
                 value={paramValues[inp.key] ?? String(inp.default)}
@@ -370,6 +489,47 @@ export default function IndicatorsPage() {
 
         {error && (
           <p className="text-xs text-red-400 bg-red-900/20 border border-red-800/30 rounded p-2">{error}</p>
+        )}
+
+        {/* Data Window */}
+        {hasData && hoveredCandle && (
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 mt-4">
+            <p className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide mb-3">
+              Data Window
+            </p>
+            <p className="text-xs text-[var(--text-muted)] mb-2">
+              {fmtDate(Number(hoveredCandle.open_time))}
+            </p>
+
+            {/* OHLCV */}
+            <div className="space-y-0.5">
+              {([
+                ['O', hoveredCandle.open],
+                ['H', hoveredCandle.high],
+                ['L', hoveredCandle.low],
+                ['C', hoveredCandle.close],
+              ] as [string, string][]).map(([lbl, val]) => (
+                <div key={lbl} className="flex justify-between gap-4">
+                  <span className="text-xs text-[var(--text-muted)]">{lbl}</span>
+                  <span className="text-xs font-mono text-[var(--text)] text-right">{fmtPrice(parseFloat(val))}</span>
+                </div>
+              ))}
+              {hoveredCandle.volume !== undefined && (
+                <div className="flex justify-between gap-4">
+                  <span className="text-xs text-[var(--text-muted)]">V</span>
+                  <span className="text-xs font-mono text-[var(--text)] text-right">{fmtVol(parseFloat(hoveredCandle.volume))}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Separator */}
+            <div className="border-t border-[var(--border)] my-2" />
+
+            {/* Indicator values */}
+            <div className="space-y-0.5">
+              {renderIndicatorRows()}
+            </div>
+          </div>
         )}
       </div>
 
