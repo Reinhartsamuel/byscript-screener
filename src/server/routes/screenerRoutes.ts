@@ -62,10 +62,14 @@ router.patch('/:id', async (req: Request, res: Response) => {
     const id = parseInt(req.params['id'] ?? '', 10);
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid screener id' }); return; }
 
-    const { enabled, name } = req.body as { enabled?: boolean; name?: string };
+    const { enabled, name, notifications_enabled } = req.body as {
+      enabled?:                boolean;
+      name?:                   string;
+      notifications_enabled?:  boolean;
+    };
 
-    if (enabled === undefined && name === undefined) {
-      res.status(400).json({ error: 'enabled or name is required' });
+    if (enabled === undefined && name === undefined && notifications_enabled === undefined) {
+      res.status(400).json({ error: 'enabled, name, or notifications_enabled is required' });
       return;
     }
 
@@ -79,6 +83,10 @@ router.patch('/:id', async (req: Request, res: Response) => {
 
     if (name !== undefined) {
       await screenerConfigRepo.updateName(id, req.user!.id, name);
+    }
+
+    if (notifications_enabled !== undefined) {
+      await screenerConfigRepo.updateNotifications(id, req.user!.id, notifications_enabled);
     }
 
     const row = await screenerConfigRepo.getFullById(id);
@@ -114,15 +122,16 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
 function toFullResponse(row: screenerConfigRepo.FullScreenerRow) {
   return {
-    id:         row.id,
-    name:       row.name ?? `${row.symbol.replace('USDT', '')} ${row.timeframe}`,
-    symbol:     row.symbol,
-    timeframe:  row.timeframe,
-    enabled:    row.enabled,
-    indicators: row.indicators,
-    conditions: row.conditions,
-    createdAt:  row.created_at,
-    updatedAt:  row.updated_at,
+    id:                   row.id,
+    name:                 row.name ?? `${row.symbol.replace('USDT', '')} ${row.timeframe}`,
+    symbol:               row.symbol,
+    timeframe:            row.timeframe,
+    enabled:              row.enabled,
+    notificationsEnabled: row.notifications_enabled,
+    indicators:           row.indicators,
+    conditions:           row.conditions,
+    createdAt:            row.created_at,
+    updatedAt:            row.updated_at,
   };
 }
 

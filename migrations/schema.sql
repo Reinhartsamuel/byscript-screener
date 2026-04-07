@@ -14,10 +14,14 @@ CREATE TABLE IF NOT EXISTS screener_configs (
   name        VARCHAR(100),
   symbol      VARCHAR(20)  NOT NULL,
   timeframe   VARCHAR(10)  NOT NULL,
-  enabled     BOOLEAN      NOT NULL DEFAULT TRUE,
-  created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+  enabled                BOOLEAN      NOT NULL DEFAULT TRUE,
+  notifications_enabled  BOOLEAN      NOT NULL DEFAULT TRUE,
+  created_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  updated_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE screener_configs
+  ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- ─── Indicators per screener ──────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS screener_indicators (

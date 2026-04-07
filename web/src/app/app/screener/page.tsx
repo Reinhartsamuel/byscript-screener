@@ -76,6 +76,21 @@ export default function ScreenerPage() {
     }
   };
 
+  const handleToggleNotifications = async (id: number, enabled: boolean) => {
+    // Optimistic update
+    setScreeners((prev) =>
+      prev.map((s) => s.id === id ? { ...s, notificationsEnabled: enabled } : s),
+    );
+    try {
+      await updateScreener(id, { notifications_enabled: enabled });
+    } catch {
+      // Rollback
+      setScreeners((prev) =>
+        prev.map((s) => s.id === id ? { ...s, notificationsEnabled: !enabled } : s),
+      );
+    }
+  };
+
   const handleDelete = async (id: number) => {
     // Optimistic removal
     setScreeners((prev) => prev.filter((s) => s.id !== id));
@@ -216,6 +231,7 @@ export default function ScreenerPage() {
                 onEdit={handleEdit}
                 onToggle={handleToggle}
                 onDelete={handleDelete}
+                onToggleNotifications={handleToggleNotifications}
               />
             ))}
           </div>

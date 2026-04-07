@@ -27,7 +27,11 @@ async function run(): Promise<void> {
     // ── 2. Idempotent column migrations ───────────────────────────────────────
     // Append ALTER TABLE lines here when adding new columns in the future.
     // Pattern:  ALTER TABLE <table> ADD COLUMN IF NOT EXISTS <col> <type> <constraints>;
-    console.log('▶  Column migrations: nothing to apply.');
+    await pool.query(`
+      ALTER TABLE screener_configs
+        ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE
+    `);
+    console.log('▶  Column migrations: notifications_enabled applied.');
 
     console.log('\n🎉  Done.');
   } finally {

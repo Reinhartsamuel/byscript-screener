@@ -32,15 +32,16 @@ export interface ScreenerCondition {
 }
 
 export interface Screener {
-  id:         number;
-  name:       string;
-  symbol:     string;
-  timeframe:  string;
-  enabled:    boolean;
-  indicators: ScreenerIndicator[];
-  conditions: ScreenerCondition[];
-  createdAt:  string;
-  updatedAt:  string;
+  id:                   number;
+  name:                 string;
+  symbol:               string;
+  timeframe:            string;
+  enabled:              boolean;
+  notificationsEnabled: boolean;
+  indicators:           ScreenerIndicator[];
+  conditions:           ScreenerCondition[];
+  createdAt:            string;
+  updatedAt:            string;
 }
 
 export interface CreateIndicatorPayload {
@@ -86,7 +87,7 @@ export async function createScreener(payload: CreateScreenerPayload): Promise<Sc
   return res.json() as Promise<Screener>;
 }
 
-export async function updateScreener(id: number, params: { enabled?: boolean; name?: string }): Promise<Screener> {
+export async function updateScreener(id: number, params: { enabled?: boolean; name?: string; notifications_enabled?: boolean }): Promise<Screener> {
   const res = await fetch(`/api/backend/screeners/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },

@@ -6,10 +6,11 @@ import { Badge, StatusDot } from './ui/Badge';
 import type { Screener } from '@/lib/api';
 
 interface ScreenerCardProps {
-  screener: Screener;
-  onEdit:   (s: Screener) => void;
-  onToggle: (id: number) => void;
-  onDelete: (id: number) => void;
+  screener:               Screener;
+  onEdit:                 (s: Screener) => void;
+  onToggle:               (id: number) => void;
+  onDelete:               (id: number) => void;
+  onToggleNotifications:  (id: number, enabled: boolean) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -72,7 +73,7 @@ function ActionMenu({
   onEdit,
   onToggle,
   onDelete,
-}: Omit<ScreenerCardProps, 'screener'> & { screener: Screener }) {
+}: Omit<ScreenerCardProps, 'screener' | 'onToggleNotifications'> & { screener: Screener }) {
   const [open,    setOpen]    = useState(false);
   const menuRef               = useRef<HTMLDivElement>(null);
 
@@ -151,7 +152,7 @@ function ActionMenu({
 
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
-export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerCardProps) {
+export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNotifications }: ScreenerCardProps) {
   const symbolColor = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
   const stripeColor = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
   const isActive    = screener.enabled;
@@ -212,6 +213,29 @@ export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerC
           <span className="text-[10px] text-[var(--text-muted)]">
             {formatTime(screener.createdAt)}
           </span>
+        </div>
+
+        {/* ── Row 6: notification toggle ── */}
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--border)] mt-2">
+          <div className="flex items-center gap-1.5">
+            <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            <span className="text-xs text-[var(--text-muted)]">Notifications</span>
+          </div>
+          <button
+            onClick={() => onToggleNotifications(screener.id, !screener.notificationsEnabled)}
+            className={[
+              'relative w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none',
+              screener.notificationsEnabled ? 'bg-indigo-600' : 'bg-[var(--border)]',
+            ].join(' ')}
+            aria-label={screener.notificationsEnabled ? 'Disable notifications' : 'Enable notifications'}
+          >
+            <span className={[
+              'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200',
+              screener.notificationsEnabled ? 'translate-x-4' : 'translate-x-0',
+            ].join(' ')} />
+          </button>
         </div>
       </div>
     </Card>

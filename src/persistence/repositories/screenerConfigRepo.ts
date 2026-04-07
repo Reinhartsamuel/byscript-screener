@@ -2,14 +2,15 @@ import { query } from '../db';
 import { isPostgresEnabled } from '../db';
 
 export interface ScreenerConfigRow {
-  id:         number;
-  user_id:    number;
-  name:       string | null;
-  symbol:     string;
-  timeframe:  string;
-  enabled:    boolean;
-  created_at: Date;
-  updated_at: Date;
+  id:                    number;
+  user_id:               number;
+  name:                  string | null;
+  symbol:                string;
+  timeframe:             string;
+  enabled:               boolean;
+  notifications_enabled: boolean;
+  created_at:            Date;
+  updated_at:            Date;
 }
 
 // ── New multi-indicator types ─────────────────────────────────────────────────
@@ -80,7 +81,7 @@ export async function listFullByUser(userId: number): Promise<FullScreenerRow[]>
   if (!isPostgresEnabled()) return [];
   try {
     const rows = await query<ScreenerConfigRow>(
-      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+      `SELECT id, user_id, name, symbol, timeframe, enabled, notifications_enabled, created_at, updated_at
        FROM screener_configs
        WHERE user_id = $1
        ORDER BY created_at ASC`,
@@ -201,6 +202,20 @@ export async function updateName(
   await query(
     `UPDATE screener_configs SET name = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3`,
     [name.trim() || null, id, userId],
+  );
+}
+
+/** Toggle notifications on/off. Validates userId to prevent cross-user mutation. */
+export async function updateNotifications(
+  id:      number,
+  userId:  number,
+  enabled: boolean,
+): Promise<void> {
+  await query(
+    `UPDATE screener_configs
+     SET notifications_enabled = $1, updated_at = NOW()
+     WHERE id = $2 AND user_id = $3`,
+    [enabled, id, userId],
   );
 }
 
