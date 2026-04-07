@@ -790,10 +790,11 @@ export default function ChartPage() {
       </div>
 
       {/* ── Indicator bar ─────────────────────────────────────────────────── */}
+      <style>{`.chart-chips-scroll::-webkit-scrollbar{display:none}.chart-chips-scroll{scrollbar-width:none;-ms-overflow-style:none}`}</style>
       <div style={{
         height: '36px', display: 'flex', alignItems: 'center',
         padding: '0 12px', borderBottom: '1px solid #21262d',
-        background: '#0d1117', flexShrink: 0, gap: '6px',
+        background: '#0d1117', flexShrink: 0, overflow: 'hidden',
       }}>
         <span style={{
           fontSize: '11px', fontWeight: 600, color: '#3d444d',
@@ -803,24 +804,34 @@ export default function ChartPage() {
           Indicators
         </span>
 
-        {indicators.map((ind) => (
-          <IndicatorChip
-            key={ind.id}
-            label={formatLabel(ind)}
-            color={formatColor(ind)}
-            value={indicatorValues[ind.id]}
-            valueId={`chart-chip-val-${ind.id}`}
-            active={activeIndicatorId === ind.id && drawerOpen}
-            onClick={() => handleChipClick(ind.id)}
-            onRemove={() => {
-              setIndicators(indicators.filter((i) => i.id !== ind.id));
-              if (activeIndicatorId === ind.id) {
-                setDrawerOpen(false);
-                setActiveIndicatorId(null);
-              }
-            }}
-          />
-        ))}
+        {/* Scrollable chips area */}
+        <div
+          className="chart-chips-scroll"
+          style={{
+            display: 'flex', alignItems: 'center', gap: '6px',
+            flex: 1, minWidth: 0, overflowX: 'auto', overflowY: 'hidden',
+            paddingRight: '6px',
+          }}
+        >
+          {indicators.map((ind) => (
+            <IndicatorChip
+              key={ind.id}
+              label={formatLabel(ind)}
+              color={formatColor(ind)}
+              value={indicatorValues[ind.id]}
+              valueId={`chart-chip-val-${ind.id}`}
+              active={activeIndicatorId === ind.id && drawerOpen}
+              onClick={() => handleChipClick(ind.id)}
+              onRemove={() => {
+                setIndicators(indicators.filter((i) => i.id !== ind.id));
+                if (activeIndicatorId === ind.id) {
+                  setDrawerOpen(false);
+                  setActiveIndicatorId(null);
+                }
+              }}
+            />
+          ))}
+        </div>
 
         <button
           onClick={handleAddClick}
@@ -829,7 +840,7 @@ export default function ChartPage() {
             background: 'transparent', border: '1px dashed #30363d',
             borderRadius: '5px', padding: '3px 10px', height: '24px',
             fontSize: '11px', color: '#7d8590', cursor: 'pointer',
-            gap: '4px', flexShrink: 0,
+            gap: '4px', flexShrink: 0, marginLeft: '4px',
           }}
           onMouseEnter={(e) => {
             (e.currentTarget as HTMLButtonElement).style.borderColor = '#00e5c3';

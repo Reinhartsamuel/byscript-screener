@@ -89,6 +89,8 @@ export function CandleChart({
   const savedRangeRef   = useRef<SavedRange>(null);
   // Key of the last rendered candle dataset — detect symbol / timeframe switches
   const lastCandleKeyRef = useRef<number>(0);
+  // Last valid OHLCV — shared between main chart and sub-pane crosshair callbacks
+  const lastOhlcvRef = useRef<{ open: number; high: number; low: number; close: number; volume: number } | null>(null);
 
   const rsiActive = indicators.some((i) => i.type === 'rsi');
 
@@ -240,34 +242,44 @@ export function CandleChart({
         }
       }
 
-      // ── Crosshair move → emit OHLCV + indicator values to parent ────────
-      chart.subscribeCrosshairMove((param) => {
-        if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
-          crosshairChangeCbRef.current?.(null);
-          return;
-        }
-        const timeS  = param.time as number;
-        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
-        if (!candle) return;
+      // ── Crosshair sync guard (prevents feedback loops between panes) ────
+      let crosshairSyncing = false;
 
-        // Build values map from all stored series refs
+      // Helper: build values Record from a seriesData Map
+      const buildValues = (seriesData: Map<unknown, { value?: number }>) => {
         const values: Record<string, number> = {};
         if (seriesMapRef) {
           for (const [key, series] of Object.entries(seriesMapRef.current)) {
             if (!series) continue;
             try {
-              const point = (param.seriesData as Map<unknown, { value?: number }>).get(series);
+              const point = seriesData.get(series);
               if (point !== undefined && point !== null && typeof point.value === 'number') {
                 values[key] = point.value;
               }
             } catch { /* ignore */ }
           }
         }
+        return values;
+      };
 
-        crosshairChangeCbRef.current?.({
-          ohlcv: { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume },
-          values,
-        });
+      // ── Main chart crosshair ──────────────────────────────────────────────
+      chart.subscribeCrosshairMove((param) => {
+        if (crosshairSyncing) return;
+        if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+          crosshairChangeCbRef.current?.(null);
+          crosshairSyncing = true;
+          rsiChartRef.current?.clearCrosshairPosition();
+          crosshairSyncing = false;
+          return;
+        }
+        const timeS  = param.time as number;
+        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
+        if (!candle) return;
+
+        const values = buildValues(param.seriesData as Map<unknown, { value?: number }>);
+        const ohlcv  = { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume };
+        lastOhlcvRef.current = ohlcv;
+        crosshairChangeCbRef.current?.({ ohlcv, values });
       });
 
       // ── RSI sub-pane ──────────────────────────────────────────────────────
@@ -318,6 +330,25 @@ export function CandleChart({
           syncing = true;
           chart.timeScale().setVisibleLogicalRange(range);
           syncing = false;
+        });
+
+        // ── RSI pane crosshair → emit to parent (same logic as main chart) ─
+        rsiChart.subscribeCrosshairMove((rsiParam) => {
+          if (crosshairSyncing) return;
+          if (!rsiParam.time || !rsiParam.point || rsiParam.point.x < 0 || rsiParam.point.y < 0) {
+            crosshairChangeCbRef.current?.(null);
+            crosshairSyncing = true;
+            chartRef.current?.clearCrosshairPosition();
+            crosshairSyncing = false;
+            return;
+          }
+          const timeS  = rsiParam.time as number;
+          const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
+          if (!candle) return;
+          const values = buildValues(rsiParam.seriesData as Map<unknown, { value?: number }>);
+          const ohlcv  = { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume };
+          lastOhlcvRef.current = ohlcv;
+          crosshairChangeCbRef.current?.({ ohlcv, values });
         });
       }
 
