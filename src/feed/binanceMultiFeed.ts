@@ -219,6 +219,17 @@ export class BinanceMultiFeed {
       insertCandle(candle, 'binance', 'crypto', 'futures')
         .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
+
+      // Fan-out to all registered handlers for this symbol
+      const sym      = data.k.s.toLowerCase();
+      const handlers = this.registry.get(sym);
+      if (handlers?.length) {
+        for (const handler of handlers) {
+          handler(candle).catch((err: unknown) => {
+            logger.error(`[BinanceMultiFeed] Handler error for ${sym}:`, err);
+          });
+        }
+      }
     });
 
     ws.on('error', (err: Error) => {

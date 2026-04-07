@@ -1,13 +1,12 @@
 import { Candle } from '../feed/types';
 import { CandleBuffer, timeframeMs } from './CandleBuffer';
-import { CandleInput } from './indicators/IndicatorBase';
+import { CandleInput, Indicator } from './indicators/IndicatorBase';
 import { EmaIndicator } from './EmaIndicator';
-import { Indicator } from './indicators/IndicatorBase';
 import { IndicatorRegistry } from './indicators/IndicatorRegistry';
 import { ConditionEvaluator, ScreenerCondition } from './ConditionEvaluator';
 import { composeCrossSignal } from '../detector/crossDetector';
 import { fetchCandles } from '../persistence/repositories/candleRepo';
-import { markEventIfNew, getEmaState, setEmaState } from '../persistence/redis';
+import { markEventIfNew } from '../persistence/redis';
 import { dispatchAlert } from '../dispatcher/alertDispatcher';
 import { loadScreenersForSymbol, LoadedScreener } from '../persistence/repositories/screenerV2Repo';
 import { appStatus } from '../server/app';
@@ -140,12 +139,10 @@ export class AssetEngine {
 
           // Seed from DB historical candles
           try {
-            const closes = await fetchCandles(this.symbol, cfg.timeframe, ind.warmupPeriod() + 50);
-            const seeded = ind.seed(closes);
-            if (!seeded && row.indicator_type === 'ema' && ind instanceof EmaIndicator) {
-              // Try Redis fallback for EMA
-              const cached = await getEmaState(this.symbol, cfg.timeframe);
-              if (cached) ind.restore(cached.fast);
+            const candles = await fetchCandles(this.symbol, cfg.timeframe, ind.warmupPeriod() + 50);
+            const seeded  = ind.seed(candles);
+            if (!seeded) {
+              logger.warn(`[AssetEngine] ${this.symbol} ${cfg.timeframe} not enough data to seed ${row.indicator_type}`);
             }
           } catch (e) {
             logger.warn(`[AssetEngine] ${this.symbol} ${cfg.timeframe} seed failed for ${row.indicator_type}:`, e instanceof Error ? e.message : e);
@@ -194,39 +191,30 @@ export class AssetEngine {
   // ─── Build from scan_config defaults ────────────────────────────────────────
 
   private async _buildFromDefaults(): Promise<RuntimeScreener[]> {
+    // scan_config.json fallback — no active screener configs in DB.
+    // Creates a default EMA(9) screener for each timeframe rule.
+    // No cross detection — just seeds indicators so pipeline stays warm.
     const result: RuntimeScreener[] = [];
 
     for (const rule of this.fallbackRules) {
-      const emaFastKey = IndicatorRegistry.key('ema', { length: rule.emaFast, source: 'close' });
-      const emaSlowKey = IndicatorRegistry.key('ema', { length: rule.emaSlow, source: 'close' });
-      const emaFastInd = new EmaIndicator({ length: rule.emaFast });
-      const emaSlowInd = new EmaIndicator({ length: rule.emaSlow });
-      const indMap     = new Map<string, Indicator>([
-        [emaFastKey, emaFastInd],
-        [emaSlowKey, emaSlowInd],
-      ]);
+      const ema    = new EmaIndicator({ length: rule.emaFast, source: 'close' });
+      const key    = IndicatorRegistry.key('ema', { length: rule.emaFast, source: 'close' });
+      const indMap = new Map<string, Indicator>([[key, ema]]);
 
-      // Seed EMA: DB → Redis → cold-start
-      for (const [, ind] of indMap) {
-        const emaInd = ind as EmaIndicator;
-        try {
-          const closes = await fetchCandles(this.symbol, rule.timeframe, emaInd.warmupPeriod() + 50);
-          if (!emaInd.seed(closes)) {
-            const cached = await getEmaState(this.symbol, rule.timeframe);
-            if (cached) emaInd.restore(cached.fast);
-          } else {
-            logger.info(`[AssetEngine] ${this.symbol} ${rule.timeframe} EMA(${emaInd.params['length']}) seeded from DB`);
-          }
-        } catch (err) {
-          logger.warn(`[AssetEngine] ${this.symbol} ${rule.timeframe} seed error:`, err instanceof Error ? err.message : err);
-        }
+      try {
+        const candles = await fetchCandles(this.symbol, rule.timeframe, ema.warmupPeriod() + 50);
+        ema.seed(candles);
+        logger.info(`[AssetEngine] ${this.symbol} ${rule.timeframe} EMA(${rule.emaFast}) seeded from DB`);
+      } catch (err) {
+        logger.warn(`[AssetEngine] ${this.symbol} ${rule.timeframe} seed error:`,
+          err instanceof Error ? err.message : err);
       }
 
       result.push({
         id:           0,
         timeframe:    rule.timeframe,
         indicators:   indMap,
-        conditions:   [],  // Default screeners use EmaIndicator directly
+        conditions:   [],
         emaFast:      rule.emaFast,
         emaSlow:      rule.emaSlow,
         bootstrapping: true,
@@ -280,50 +268,28 @@ export class AssetEngine {
     }
     if (!anyResult) return; // indicators not ready
 
-    // Persist EMA state to Redis
-    for (const [, ind] of screener.indicators) {
-      if (ind instanceof EmaIndicator && ind.isReady) {
-        setEmaState(this.symbol, screener.timeframe, ind.value!, ind.value!).catch(() => {});
-      }
-    }
-
     if (screener.bootstrapping) return;
 
-    // Determine signal type
+    // Config-file fallback screeners have no conditions — keep indicators warm only.
+    if (screener.id === 0) return;
+
+    // DB screener: evaluate conditions and dispatch signal
     let signalType: 'bullish_cross' | 'bearish_cross' | null = null;
 
-    if (screener.id === 0) {
-      // Default config-file EMA screener: compare fast vs slow EMA
-      const emaFastKey = IndicatorRegistry.key('ema', { length: screener.emaFast, source: 'close' });
-      const emaSlowKey = IndicatorRegistry.key('ema', { length: screener.emaSlow, source: 'close' });
-      const emaFastInd = screener.indicators.get(emaFastKey) as EmaIndicator | undefined;
-      const emaSlowInd = screener.indicators.get(emaSlowKey) as EmaIndicator | undefined;
-      if (!emaFastInd?.isReady || !emaSlowInd?.isReady) return;
-      const fv = emaFastInd.value!,  fp = emaFastInd.prevValue;
-      const sv = emaSlowInd.value!,  sp = emaSlowInd.prevValue;
-      if (fp === null || sp === null) return;
-      if (fp <= sp && fv > sv) signalType = 'bullish_cross';
-      else if (fp >= sp && fv < sv) signalType = 'bearish_cross';
-      else return;
+    const bullishConditions = screener.conditions.filter(
+      (c) => c.condition_type === 'cross_above' || c.condition_type === 'above_indicator' || c.condition_type === 'above_level',
+    );
+    const bearishConditions = screener.conditions.filter(
+      (c) => c.condition_type === 'cross_below' || c.condition_type === 'below_indicator' || c.condition_type === 'below_level',
+    );
+
+    if (bullishConditions.length > 0 && this.evaluator.evaluate(bullishConditions, screener.indicators)) {
+      signalType = 'bullish_cross';
+    } else if (bearishConditions.length > 0 && this.evaluator.evaluate(bearishConditions, screener.indicators)) {
+      signalType = 'bearish_cross';
     } else {
-      // DB screener: use ConditionEvaluator
-      const bullishConditions = screener.conditions.filter(
-        (c) => c.condition_type === 'cross_above' || c.condition_type === 'above_indicator' || c.condition_type === 'above_level',
-      );
-      const bearishConditions = screener.conditions.filter(
-        (c) => c.condition_type === 'cross_below' || c.condition_type === 'below_indicator' || c.condition_type === 'below_level',
-      );
-
-      if (bullishConditions.length > 0 && this.evaluator.evaluate(bullishConditions, screener.indicators)) {
-        signalType = 'bullish_cross';
-      } else if (bearishConditions.length > 0 && this.evaluator.evaluate(bearishConditions, screener.indicators)) {
-        signalType = 'bearish_cross';
-      } else {
-        return;
-      }
+      return;
     }
-
-    if (!signalType) return;
 
     // Signal dispatch
     const emaFastKey = IndicatorRegistry.key('ema', { length: screener.emaFast, source: 'close' });
