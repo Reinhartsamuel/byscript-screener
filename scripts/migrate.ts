@@ -31,6 +31,11 @@ async function run(): Promise<void> {
       ALTER TABLE screener_configs
         ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE
     `);
+    await pool.query(`
+      UPDATE screener_configs
+      SET notifications_enabled = TRUE
+      WHERE notifications_enabled IS NULL
+    `);
     console.log('▶  Column migrations: notifications_enabled applied.');
 
     console.log('\n🎉  Done.');

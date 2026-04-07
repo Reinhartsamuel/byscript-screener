@@ -61,17 +61,13 @@ const ASSETS = [
 const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
 const CONDITION_TYPES = [
-  { value: 'cross_above',     label: 'Cross Above' },
-  { value: 'cross_below',     label: 'Cross Below' },
-  { value: 'gt',              label: '>' },
-  { value: 'gte',             label: '>=' },
-  { value: 'lt',              label: '<' },
-  { value: 'lte',             label: '<=' },
-  { value: 'equal',           label: '==' },
-  { value: 'above_indicator', label: 'Above Indicator' },
-  { value: 'below_indicator', label: 'Below Indicator' },
-  { value: 'above_level',     label: 'Above Level' },
-  { value: 'below_level',     label: 'Below Level' },
+  { value: 'cross_above', label: 'Cross Above' },
+  { value: 'cross_below', label: 'Cross Below' },
+  { value: 'gt',          label: '>'  },
+  { value: 'gte',         label: '>=' },
+  { value: 'lt',          label: '<'  },
+  { value: 'lte',         label: '<=' },
+  { value: 'equal',       label: '==' },
 ];
 
 const OHLCV_OPTIONS = ['open', 'high', 'low', 'close', 'volume'];

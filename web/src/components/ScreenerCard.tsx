@@ -37,33 +37,36 @@ const SYMBOL_STRIPE: Record<string, string> = {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function operandLabel(op: Record<string, unknown>): string {
-  if (op['ohlcv'])     return String(op['ohlcv']).toUpperCase();
-  if (op['value'] !== undefined) return String(op['value']);
-  if (op['indicator']) {
-    // "ema:length=9,source=close" → "EMA(9)"
-    const raw = String(op['indicator']);
-    const [type, rest] = raw.split(':') as [string, string | undefined];
-    if (!rest) return type.toUpperCase();
-    const params = rest.split(',')
-      .filter((p) => !p.startsWith('source='))
-      .map((p) => p.split('=')[1] ?? p)
-      .join(', ');
-    return `${type.toUpperCase()}(${params})`;
+function operatorLabel(conditionType: string): string {
+  switch (conditionType) {
+    case 'cross_above':      return 'crossover';
+    case 'cross_below':      return 'crossunder';
+    case 'gt':
+    case 'above_indicator':
+    case 'above_level':      return '>';
+    case 'gte':              return '>=';
+    case 'lt':
+    case 'below_indicator':
+    case 'below_level':      return '<';
+    case 'lte':              return '<=';
+    case 'equal':            return '==';
+    default:                 return conditionType;
   }
-  return '?';
 }
 
-function conditionSummary(screener: Screener): string {
-  if (screener.conditions.length === 0) return 'No conditions';
-  const lines = screener.conditions.map((c, i) => {
-    const left  = operandLabel(c.left_operand);
-    const right = operandLabel(c.right_operand);
-    const op    = c.condition_type.replace(/_/g, ' ');
-    const prefix = i === 0 ? '' : `${c.logic_operator} `;
-    return `${prefix}${left} ${op} ${right}`;
-  });
-  return lines.join(' · ');
+function operandLabel(op: { indicator?: string; output?: string; value?: number; ohlcv?: string }): string {
+  if (op.ohlcv)              return op.ohlcv.toUpperCase();
+  if (op.value !== undefined) return String(op.value);
+  if (op.indicator) {
+    const [type, paramsStr] = op.indicator.split(':') as [string, string | undefined];
+    const paramPairs = (paramsStr ?? '').split(',').filter(Boolean);
+    const params = Object.fromEntries(paramPairs.map((p) => p.split('=') as [string, string]));
+    const label  = (type ?? '').toUpperCase();
+    const keyParam = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+    const outputSuffix = op.output && op.output !== 'value' ? `·${op.output}` : '';
+    return keyParam ? `${label}(${keyParam})${outputSuffix}` : label;
+  }
+  return '?';
 }
 
 // ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
@@ -153,11 +156,11 @@ function ActionMenu({
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
 export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNotifications }: ScreenerCardProps) {
-  const symbolColor = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
-  const stripeColor = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
-  const isActive    = screener.enabled;
-  const ticker      = screener.symbol.replace('USDT', '');
-  const summary     = conditionSummary(screener);
+  const symbolColor   = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
+  const stripeColor   = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
+  const isActive      = screener.enabled;
+  const ticker        = screener.symbol.replace('USDT', '');
+  const notificationsOn = screener.notificationsEnabled !== false;
 
   return (
     <Card className="overflow-hidden !p-0">
@@ -195,10 +198,30 @@ export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNot
         <p className="text-xs text-[var(--text-muted)] mb-4 truncate">{screener.name}</p>
 
         {/* ── Row 4: condition summary ── */}
-        <div className="mb-4">
-          <p className="text-xs text-[var(--text-muted)] line-clamp-2 leading-relaxed">
-            {summary}
-          </p>
+        <div className="mb-4 space-y-1">
+          {screener.conditions.length === 0 ? (
+            <p className="text-xs text-[var(--text-muted)] italic">No conditions</p>
+          ) : screener.conditions.map((cond, i) => (
+            <div key={cond.id} className="flex items-center gap-1 flex-wrap text-xs">
+              {i > 0 && (
+                <span className={[
+                  'text-[10px] font-semibold px-1 py-0.5 rounded',
+                  cond.logic_operator === 'OR'
+                    ? 'text-amber-400 bg-amber-400/10'
+                    : 'text-indigo-400 bg-indigo-400/10',
+                ].join(' ')}>
+                  {cond.logic_operator}
+                </span>
+              )}
+              <span className="text-[var(--text-muted)]">
+                {operandLabel(cond.left_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
+              </span>
+              <span className="text-indigo-400 font-medium">{operatorLabel(cond.condition_type)}</span>
+              <span className="text-[var(--text-muted)]">
+                {operandLabel(cond.right_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
+              </span>
+            </div>
+          ))}
         </div>
 
         {/* ── Divider ── */}
@@ -224,16 +247,16 @@ export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNot
             <span className="text-xs text-[var(--text-muted)]">Notifications</span>
           </div>
           <button
-            onClick={() => onToggleNotifications(screener.id, !screener.notificationsEnabled)}
+            onClick={() => onToggleNotifications(screener.id, !notificationsOn)}
             className={[
               'relative w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none',
-              screener.notificationsEnabled ? 'bg-indigo-600' : 'bg-[var(--border)]',
+              notificationsOn ? 'bg-indigo-600' : 'bg-[var(--border)]',
             ].join(' ')}
-            aria-label={screener.notificationsEnabled ? 'Disable notifications' : 'Enable notifications'}
+            aria-label={notificationsOn ? 'Disable notifications' : 'Enable notifications'}
           >
             <span className={[
               'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200',
-              screener.notificationsEnabled ? 'translate-x-4' : 'translate-x-0',
+              notificationsOn ? 'translate-x-4' : 'translate-x-0',
             ].join(' ')} />
           </button>
         </div>
