@@ -74,6 +74,13 @@ export function AppSidebar() {
 
   const handleLogout = () => { logout(); router.push('/login'); };
 
+  const toggleCollapsed = () => {
+    setCollapsed((v) => {
+      localStorage.setItem('sidebar_collapsed', String(!v));
+      return !v;
+    });
+  };
+
   return (
     <aside className={`${collapsed ? 'w-12' : 'w-44'} shrink-0 h-full flex flex-col bg-[var(--surface)] border-r border-[var(--border)] transition-all duration-200`}>
 
@@ -101,7 +108,9 @@ export function AppSidebar() {
       </div>
 
       {/* ── Nav ─────────────────────────────────────────────────────── */}
-      <nav className={`pt-4 pb-2 space-y-0.5 shrink-0 ${collapsed ? 'px-0' : 'px-3'}`}>
+      <nav
+        className={`pt-4 pb-2 space-y-0.5 flex-1 flex flex-col ${collapsed ? 'px-0' : 'px-3'}`}
+      >
         {NAV_ITEMS.map((item) => {
           const active =
             pathname === item.href ||
@@ -138,34 +147,42 @@ export function AppSidebar() {
             </React.Fragment>
           );
         })}
-      </nav>
 
-      {/* ── Collapse toggle ──────────────────────────────────────────── */}
-      <div className="px-3 py-1">
+        {/* ── Collapse toggle (pushed to bottom of nav) ─────────────── */}
         <button
-          onClick={() => {
-            setCollapsed((v) => {
-              localStorage.setItem('sidebar_collapsed', String(!v));
-              return !v;
-            });
+          onClick={toggleCollapsed}
+          style={{
+            marginTop: 'auto',
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: collapsed ? 'center' : 'flex-start',
+            gap: '8px',
+            padding: '8px 10px',
+            background: 'transparent',
+            border: 'none',
+            borderRadius: '6px',
+            color: '#484f58',
+            cursor: 'pointer',
           }}
-          className="flex items-center w-full py-2 text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
+          onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#7d8590'; }}
+          onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#484f58'; }}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           <svg
-            className={['w-3.5 h-3.5 transition-transform duration-200 shrink-0', collapsed ? 'rotate-180' : ''].join(' ')}
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            width="14" height="14" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="2"
+            style={{ transform: collapsed ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', flexShrink: 0 }}
           >
-            <polyline points="15 18 9 12 15 6" strokeLinecap="round" strokeLinejoin="round" />
+            <polyline points="15 18 9 12 15 6" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
           {!collapsed && (
-            <span className="ml-2 font-mono text-[10px] tracking-widest uppercase">Collapse</span>
+            <span style={{ fontSize: '11px', color: '#484f58', letterSpacing: '0.04em' }}>
+              Collapse
+            </span>
           )}
         </button>
-      </div>
-
-      {/* spacer */}
-      <div className="flex-1" />
+      </nav>
 
       {/* ── Footer (user info + logout) ──────────────────────────────── */}
       <div className={`py-4 border-t border-[var(--border)] shrink-0 ${collapsed ? 'px-0 flex flex-col items-center' : 'px-3'}`}>
