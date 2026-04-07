@@ -8,7 +8,15 @@ import { useRouter } from 'next/navigation';
 
 // ─── Nav items ────────────────────────────────────────────────────────────────
 
-const NAV_ITEMS = [
+interface NavItem {
+  label:          string;
+  href:           string;
+  icon:           React.ReactNode;
+  dividerBefore?: boolean;
+  external?:      boolean;
+}
+
+const NAV_ITEMS: NavItem[] = [
   {
     label: 'Screener',
     href:  '/app/screener',
@@ -38,6 +46,17 @@ const NAV_ITEMS = [
         <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
       </svg>
     ),
+  },
+  {
+    label: 'Learn',
+    href:  'https://docs.byscript.app',
+    icon: (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    ),
+    dividerBefore: true,
+    external: true,
   },
 ];
 
@@ -86,31 +105,37 @@ export function AppSidebar() {
         {NAV_ITEMS.map((item) => {
           const active =
             pathname === item.href ||
-            (item.href !== '/app/screener' && pathname.startsWith(item.href));
+            (!item.external && item.href !== '/app/screener' && pathname.startsWith(item.href));
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={[
-                'flex items-center py-2 rounded-lg text-sm transition-all duration-150',
-                collapsed
-                  ? 'justify-center px-0'
-                  : 'gap-3 px-3 border-l-2 pl-[10px]',
-                active
-                  ? collapsed
-                    ? 'bg-[var(--accent-dim)] text-[var(--accent)]'
-                    : 'bg-[var(--accent-dim)] text-[var(--accent)] font-medium border-[var(--accent)]'
-                  : collapsed
-                    ? 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)] border-transparent',
-              ].join(' ')}
-              title={collapsed ? item.label : undefined}
-            >
-              <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
-                {item.icon}
-              </span>
-              {!collapsed && item.label}
-            </Link>
+            <React.Fragment key={item.href}>
+              {item.dividerBefore && (
+                <div className="border-t border-[var(--border)] my-1 mx-1" />
+              )}
+              <Link
+                href={item.href}
+                target={item.external ? '_blank' : undefined}
+                rel={item.external ? 'noopener noreferrer' : undefined}
+                className={[
+                  'flex items-center py-2 rounded-lg text-sm transition-all duration-150',
+                  collapsed
+                    ? 'justify-center px-0'
+                    : 'gap-3 px-3 border-l-2 pl-[10px]',
+                  active
+                    ? collapsed
+                      ? 'bg-[var(--accent-dim)] text-[var(--accent)]'
+                      : 'bg-[var(--accent-dim)] text-[var(--accent)] font-medium border-[var(--accent)]'
+                    : collapsed
+                      ? 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)] border-transparent',
+                ].join(' ')}
+                title={collapsed ? item.label : undefined}
+              >
+                <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
+                  {item.icon}
+                </span>
+                {!collapsed && item.label}
+              </Link>
+            </React.Fragment>
           );
         })}
       </nav>

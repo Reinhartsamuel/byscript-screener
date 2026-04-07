@@ -8,21 +8,37 @@ interface TopbarProps {
 
 export function Topbar({ title, subtitle, actions }: TopbarProps) {
   return (
-    <header className="h-16 px-6 flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/60 backdrop-blur-sm shrink-0">
+    <header style={{
+      height: '52px',
+      padding: '0 20px',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      borderBottom: '1px solid #21262d',
+      background: '#161b22',
+      flexShrink: 0,
+    }}>
       <div>
-        <div className="flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
-          <h1 className="font-mono text-xs font-bold tracking-widest uppercase text-[var(--text)]">
-            {title}
-          </h1>
-        </div>
+        <h1 style={{
+          fontSize: '18px',
+          fontWeight: 600,
+          color: '#e6edf3',
+          letterSpacing: '-0.01em',
+          lineHeight: 1.2,
+        }}>
+          {title}
+        </h1>
         {subtitle && (
-          <p className="font-mono text-[10px] text-[var(--text-muted)] tracking-wide mt-0.5 ml-3.5">
+          <p style={{ fontSize: '11px', color: '#7d8590', marginTop: '1px', fontFamily: 'monospace' }}>
             {subtitle}
           </p>
         )}
       </div>
-      {actions && <div className="flex items-center gap-3">{actions}</div>}
+      {actions && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {actions}
+        </div>
+      )}
     </header>
   );
 }

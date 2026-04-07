@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Topbar } from '@/components/Topbar';
-import { Button } from '@/components/ui/Button';
 import { ScreenerCard } from '@/components/ScreenerCard';
 import { ScreenerDetailPanel } from '@/components/ScreenerDetailPanel';
 import { CreateScreenerModal } from '@/components/CreateScreenerModal';
@@ -148,6 +147,11 @@ export default function ScreenerPage() {
     }
   };
 
+  const handleOpenCreate = () => {
+    setEditingScreener(undefined);
+    setShowModal(true);
+  };
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -182,35 +186,74 @@ export default function ScreenerPage() {
               </svg>
               History
             </button>
-            <Button size="sm" onClick={() => { setEditingScreener(undefined); setShowModal(true); }}>
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+            <button
+              onClick={handleOpenCreate}
+              style={{
+                background: '#3fb950',
+                border: 'none',
+                borderRadius: '6px',
+                color: '#0d1117',
+                fontSize: '12px',
+                fontWeight: 700,
+                padding: '6px 14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M12 5v14M5 12h14" strokeLinecap="round"/>
               </svg>
               New Screener
-            </Button>
+            </button>
           </div>
         }
       />
 
       <div className="p-6">
         {/* Filter tabs */}
-        <div className="flex gap-1 bg-[var(--surface)] border border-[var(--border)] rounded-lg p-1 w-fit mb-6">
-          {(['all', 'active', 'paused'] as FilterTab[]).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setFilter(tab)}
-              className={[
-                'px-3 py-1.5 rounded-md text-xs font-medium transition-colors capitalize',
-                filter === tab
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]',
-              ].join(' ')}
-            >
-              {tab === 'all'     ? `All (${screeners.length})`
-               : tab === 'active' ? `Active (${activeCount})`
-               : `Paused (${screeners.length - activeCount})`}
-            </button>
-          ))}
+        <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
+          {(['all', 'active', 'paused'] as FilterTab[]).map((tab) => {
+            const count = tab === 'all'
+              ? screeners.length
+              : tab === 'active'
+                ? activeCount
+                : screeners.length - activeCount;
+            const isActive = filter === tab;
+            return (
+              <button
+                key={tab}
+                onClick={() => setFilter(tab)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 14px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  border: isActive ? '1px solid #30363d' : '1px solid transparent',
+                  background: isActive ? '#1c2128' : 'transparent',
+                  color: isActive ? '#e6edf3' : '#7d8590',
+                  textTransform: 'capitalize',
+                }}
+              >
+                {tab}
+                <span style={{
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  padding: '1px 6px',
+                  borderRadius: '99px',
+                  background: isActive ? '#00e5c3' : '#21262d',
+                  color: isActive ? '#0d1117' : '#7d8590',
+                }}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Error */}
@@ -230,24 +273,105 @@ export default function ScreenerPage() {
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-24 text-center">
-            <p className="text-sm font-medium text-[var(--text)] mb-1">
-              {filter === 'all' ? 'No screeners yet' : `No ${filter} screeners`}
-            </p>
-            <p className="text-xs text-[var(--text-muted)] mb-5">
-              {filter === 'all'
-                ? 'Create a screener to start monitoring signals'
-                : 'Change the filter to see other screeners'}
-            </p>
-            {filter === 'all' && (
-              <Button size="sm" onClick={() => { setEditingScreener(undefined); setShowModal(true); }}>
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                New Screener
-              </Button>
-            )}
-          </div>
+          filter !== 'all' ? (
+            <div className="flex flex-col items-center justify-center py-24 text-center">
+              <p className="text-sm font-medium text-[var(--text)] mb-1">No {filter} screeners</p>
+              <p className="text-xs text-[var(--text-muted)]">Change the filter to see other screeners</p>
+            </div>
+          ) : (
+            <div style={{ position: 'relative' }}>
+              {/* Ghost cards grid */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                gap: '10px',
+              }}>
+                {[
+                  { name: 'Moving Average Cross', ticker: 'BTC', color: '#f7931a', tf: '1H', cond: 'EMA(9) crossover EMA(21)', opacity: 0.18 },
+                  { name: 'RSI Oversold',         ticker: 'ETH', color: '#627eea', tf: '4H', cond: 'RSI(14) < 30',             opacity: 0.11 },
+                  { name: 'MACD Momentum',        ticker: 'SOL', color: '#9945ff', tf: '1H', cond: 'MACD crossover Signal',    opacity: 0.06 },
+                ].map((ghost) => (
+                  <div
+                    key={ghost.name}
+                    style={{
+                      height: '160px',
+                      background: '#161b22',
+                      border: '1px solid #21262d',
+                      borderLeft: `3px solid ${ghost.color}`,
+                      borderRadius: '8px',
+                      padding: '14px',
+                      opacity: ghost.opacity,
+                      pointerEvents: 'none',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                    }}
+                  >
+                    <p style={{ fontSize: '14px', fontWeight: 600, color: '#e6edf3' }}>{ghost.name}</p>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: ghost.color }}>
+                        {ghost.ticker}/USDT
+                      </span>
+                      <span style={{
+                        fontSize: '10px', color: '#7d8590',
+                        background: '#0d1117', border: '1px solid #21262d',
+                        padding: '1px 5px', borderRadius: '3px', fontFamily: 'monospace',
+                      }}>
+                        {ghost.tf}
+                      </span>
+                    </div>
+                    <div style={{ height: '1px', background: '#21262d', margin: '2px 0' }} />
+                    <p style={{ fontSize: '11px', color: '#7d8590', fontFamily: 'monospace' }}>
+                      {ghost.cond}
+                    </p>
+                    <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '10px', color: '#7d8590', fontWeight: 700, letterSpacing: '0.1em' }}>ALERTS</span>
+                      <div style={{ width: '28px', height: '15px', borderRadius: '99px', background: '#00e5c3', position: 'relative' }}>
+                        <span style={{ position: 'absolute', top: '2px', right: '2px', width: '11px', height: '11px', borderRadius: '50%', background: '#0d1117', display: 'block' }} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* CTA overlay */}
+              <div style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '10px',
+              }}>
+                <button
+                  onClick={handleOpenCreate}
+                  style={{
+                    background: '#3fb950',
+                    border: 'none',
+                    borderRadius: '8px',
+                    color: '#0d1117',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    padding: '10px 22px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    boxShadow: '0 4px 16px rgba(63,185,80,0.3)',
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round"/>
+                  </svg>
+                  New Screener
+                </button>
+                <span style={{ fontSize: '11px', color: '#484f58' }}>
+                  Create your first screener to start monitoring signals
+                </span>
+              </div>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filtered.map((s) => (
