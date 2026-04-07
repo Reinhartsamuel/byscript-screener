@@ -9,6 +9,10 @@ export interface ScreenerConfigRow {
   timeframe:             string;
   enabled:               boolean;
   notifications_enabled: boolean;
+  show_indicators:       boolean;
+  show_ohlcv:            boolean;
+  show_conditions:       boolean;
+  custom_message:        string | null;
   created_at:            Date;
   updated_at:            Date;
 }
@@ -81,10 +85,11 @@ export async function listFullByUser(userId: number): Promise<FullScreenerRow[]>
   if (!isPostgresEnabled()) return [];
   try {
     const rows = await query<ScreenerConfigRow>(
-      `SELECT id, user_id, name, symbol, timeframe, enabled, notifications_enabled, created_at, updated_at
-       FROM screener_configs
-       WHERE user_id = $1
-       ORDER BY created_at ASC`,
+      `SELECT id, user_id, name, symbol, timeframe, enabled,
+              notifications_enabled, show_indicators, show_ohlcv,
+              show_conditions, custom_message,
+              created_at, updated_at
+       FROM screener_configs WHERE user_id = $1 ORDER BY created_at ASC`,
       [userId],
     );
     return Promise.all(rows.map(hydrate));
@@ -155,7 +160,10 @@ export async function getFullById(id: number): Promise<FullScreenerRow | null> {
   if (!isPostgresEnabled()) return null;
   try {
     const rows = await query<ScreenerConfigRow>(
-      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+      `SELECT id, user_id, name, symbol, timeframe, enabled,
+              notifications_enabled, show_indicators, show_ohlcv,
+              show_conditions, custom_message,
+              created_at, updated_at
        FROM screener_configs WHERE id = $1 LIMIT 1`,
       [id],
     );
@@ -216,6 +224,52 @@ export async function updateNotifications(
      SET notifications_enabled = $1, updated_at = NOW()
      WHERE id = $2 AND user_id = $3`,
     [enabled, id, userId],
+  );
+}
+
+export async function updateNotificationSettings(
+  id:     number,
+  userId: number,
+  settings: {
+    notifications_enabled?: boolean;
+    show_indicators?:        boolean;
+    show_ohlcv?:             boolean;
+    show_conditions?:        boolean;
+    custom_message?:         string | null;
+  },
+): Promise<void> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  let idx = 1;
+
+  if (settings.notifications_enabled !== undefined) {
+    fields.push(`notifications_enabled = $${idx++}`);
+    values.push(settings.notifications_enabled);
+  }
+  if (settings.show_indicators !== undefined) {
+    fields.push(`show_indicators = $${idx++}`);
+    values.push(settings.show_indicators);
+  }
+  if (settings.show_ohlcv !== undefined) {
+    fields.push(`show_ohlcv = $${idx++}`);
+    values.push(settings.show_ohlcv);
+  }
+  if (settings.show_conditions !== undefined) {
+    fields.push(`show_conditions = $${idx++}`);
+    values.push(settings.show_conditions);
+  }
+  if (settings.custom_message !== undefined) {
+    fields.push(`custom_message = $${idx++}`);
+    values.push(settings.custom_message);
+  }
+
+  if (fields.length === 0) return;
+  fields.push(`updated_at = NOW()`);
+  values.push(id, userId);
+
+  await query(
+    `UPDATE screener_configs SET ${fields.join(', ')} WHERE id = $${idx++} AND user_id = $${idx++}`,
+    values,
   );
 }
 

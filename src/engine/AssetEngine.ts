@@ -4,7 +4,6 @@ import { CandleInput, Indicator } from './indicators/IndicatorBase';
 import { EmaIndicator } from './EmaIndicator';
 import { IndicatorRegistry } from './indicators/IndicatorRegistry';
 import { ConditionEvaluator, ScreenerCondition } from './ConditionEvaluator';
-import { composeCrossSignal } from '../detector/crossDetector';
 import { fetchCandles } from '../persistence/repositories/candleRepo';
 import { markEventIfNew } from '../persistence/redis';
 import { dispatchAlert } from '../dispatcher/alertDispatcher';
@@ -20,13 +19,18 @@ export interface TimeframeRule {
 
 // Internal representation of a fully-loaded screener
 interface RuntimeScreener {
-  id:           number;           // screener_configs.id (0 for config-file defaults)
-  timeframe:    string;
-  indicators:   Map<string, Indicator>;  // key = IndicatorRegistry.key(type, params)
-  conditions:   ScreenerCondition[];
-  emaFast:      number;  // from EMA indicator params (for signal dispatch compat)
-  emaSlow:      number;
-  bootstrapping: boolean;
+  id:                   number;
+  timeframe:            string;
+  name:                 string | null;
+  user_id:              number;
+  notifications_enabled: boolean;
+  show_indicators:      boolean;
+  show_ohlcv:           boolean;
+  show_conditions:      boolean;
+  custom_message:       string | null;
+  indicators:           Map<string, Indicator>;
+  conditions:           ScreenerCondition[];
+  bootstrapping:        boolean;
 }
 
 /**
@@ -118,14 +122,6 @@ export class AssetEngine {
     for (const { config: cfg, indicators: indRows, conditions: condRows } of loaded) {
       const indicatorMap = new Map<string, Indicator>();
 
-      // Find EMA params for signal dispatch compat
-      let emaFast = 9, emaSlow = 21;
-      const emaRow = indRows.find((r) => r.indicator_type === 'ema');
-      if (emaRow) {
-        emaFast = (emaRow.params as Record<string, number>)['length'] ?? 9;
-        emaSlow = (emaRow.params as Record<string, number>)['length'] ?? 21;
-      }
-
       // Instantiate and seed each indicator
       for (const row of indRows) {
         try {
@@ -150,34 +146,35 @@ export class AssetEngine {
         }
       }
 
-      // Map condition operands to indicator keys
-      const conditions: ScreenerCondition[] = condRows.map((row) => {
-        const mapOperand = (op: typeof row.left_operand) => {
-          if (op.value !== undefined) return { value: op.value };
-          if (op.indicator && op.params) {
-            return {
-              indicator: IndicatorRegistry.key(op.indicator, op.params as Record<string, number | string>),
-              output:    op.output,
-            };
-          }
-          return {};
-        };
-        return {
-          condition_type: row.condition_type,
-          left_operand:   mapOperand(row.left_operand),
-          right_operand:  mapOperand(row.right_operand),
-          logic_operator: row.logic_operator,
-        };
-      });
+      // Map condition operands — indicator registry key is stored directly in JSONB
+      const mapOperand = (op: { indicator?: string; output?: string; value?: number; ohlcv?: string }) => {
+        const res: { indicator?: string; output?: string; value?: number; ohlcv?: string } = {};
+        if (op.value !== undefined) res.value = op.value;
+        if (op.ohlcv)               res.ohlcv = op.ohlcv;
+        if (op.indicator)           { res.indicator = op.indicator; if (op.output) res.output = op.output; }
+        return res;
+      };
+
+      const conditions: ScreenerCondition[] = condRows.map((row) => ({
+        condition_type: row.condition_type,
+        left_operand:   mapOperand(row.left_operand),
+        right_operand:  mapOperand(row.right_operand),
+        logic_operator: row.logic_operator,
+      }));
 
       result.push({
-        id:           cfg.id,
-        timeframe:    cfg.timeframe,
-        indicators:   indicatorMap,
+        id:                   cfg.id,
+        timeframe:            cfg.timeframe,
+        name:                 cfg.name,
+        user_id:              cfg.user_id,
+        notifications_enabled: cfg.notifications_enabled ?? true,
+        show_indicators:      cfg.show_indicators ?? true,
+        show_ohlcv:           cfg.show_ohlcv ?? true,
+        show_conditions:      cfg.show_conditions ?? true,
+        custom_message:       cfg.custom_message ?? null,
+        indicators:           indicatorMap,
         conditions,
-        emaFast,
-        emaSlow,
-        bootstrapping: true,
+        bootstrapping:        true,
       });
     }
 
@@ -207,13 +204,18 @@ export class AssetEngine {
       }
 
       result.push({
-        id:           0,
-        timeframe:    rule.timeframe,
-        indicators:   indMap,
-        conditions:   [],
-        emaFast:      rule.emaFast,
-        emaSlow:      rule.emaSlow,
-        bootstrapping: true,
+        id:                   0,
+        timeframe:            rule.timeframe,
+        name:                 null,
+        user_id:              0,
+        notifications_enabled: true,
+        show_indicators:      true,
+        show_ohlcv:           true,
+        show_conditions:      true,
+        custom_message:       null,
+        indicators:           indMap,
+        conditions:           [],
+        bootstrapping:        true,
       });
     }
 
@@ -255,51 +257,65 @@ export class AssetEngine {
     // Config-file fallback screeners have no conditions — keep indicators warm only.
     if (screener.id === 0) return;
 
-    // DB screener: evaluate conditions and dispatch signal
-    let signalType: 'bullish_cross' | 'bearish_cross' | null = null;
-
-    const bullishConditions = screener.conditions.filter(
-      (c) => c.condition_type === 'cross_above' || c.condition_type === 'above_indicator' ||
-             c.condition_type === 'above_level'  || c.condition_type === 'gt' ||
-             c.condition_type === 'gte',
-    );
-    const bearishConditions = screener.conditions.filter(
-      (c) => c.condition_type === 'cross_below' || c.condition_type === 'below_indicator' ||
-             c.condition_type === 'below_level'  || c.condition_type === 'lt' ||
-             c.condition_type === 'lte',
-    );
-
-    if (bullishConditions.length > 0 && this.evaluator.evaluate(bullishConditions, screener.indicators, candleInput)) {
-      signalType = 'bullish_cross';
-    } else if (bearishConditions.length > 0 && this.evaluator.evaluate(bearishConditions, screener.indicators, candleInput)) {
-      signalType = 'bearish_cross';
-    } else {
+    // Evaluate all conditions together
+    if (!this.evaluator.evaluate(screener.conditions, screener.indicators, candleInput)) {
       return;
     }
 
-    // Signal dispatch
-    const emaFastKey = IndicatorRegistry.key('ema', { length: screener.emaFast, source: 'close' });
-    const emaSlowKey = IndicatorRegistry.key('ema', { length: screener.emaSlow, source: 'close' });
-    const emaFastInd = screener.indicators.get(emaFastKey) as EmaIndicator | undefined;
-    const emaSlowInd = screener.indicators.get(emaSlowKey) as EmaIndicator | undefined;
+    logger.info(`[AssetEngine] ${this.symbol} ${screener.timeframe} conditions triggered`);
 
-    const signal = composeCrossSignal(
-      this.symbol, screener.timeframe, signalType,
-      candle.openTime, candle.closeTime,
-      candle.close, emaFastInd?.value ?? 0, emaSlowInd?.value ?? 0,
-    );
+    // Collect indicator values
+    const indicatorValues: Record<string, number | Record<string, number>> = {};
+    for (const [key, ind] of screener.indicators) {
+      const val = ind.getValue();
+      if (val !== null) {
+        indicatorValues[key] = val as number | Record<string, number>;
+      }
+    }
 
-    logger.info(`[AssetEngine] ${this.symbol} ${screener.timeframe} signal: ${signal.eventKey}`);
+    // Collect OHLCV fields used in conditions
+    const usedOhlcv = new Set<string>();
+    for (const cond of screener.conditions) {
+      const lo = cond.left_operand as { ohlcv?: string };
+      const ro = cond.right_operand as { ohlcv?: string };
+      if (lo.ohlcv) usedOhlcv.add(lo.ohlcv);
+      if (ro.ohlcv) usedOhlcv.add(ro.ohlcv);
+    }
 
-    let isNew: boolean;
-    try { isNew = await markEventIfNew(signal.eventKey); } catch { isNew = true; }
+    const eventKey = `signal:${screener.id}:${this.symbol}:${screener.timeframe}:${candle.closeTime}`;
+    let isNew = true;
+    try { isNew = await markEventIfNew(eventKey); } catch { isNew = true; }
     if (!isNew) {
-      logger.warn(`[AssetEngine] duplicate skipped: ${signal.eventKey}`);
+      logger.warn(`[AssetEngine] Duplicate signal skipped: ${eventKey}`);
       return;
     }
 
     try {
-      await dispatchAlert(signal, screener.emaFast, screener.emaSlow);
+      await dispatchAlert({
+        screenerId:           screener.id,
+        screenerName:         screener.name ?? `${this.symbol} ${screener.timeframe}`,
+        symbol:               this.symbol,
+        timeframe:            screener.timeframe,
+        candleOpenTime:       candle.openTime,
+        candleCloseTime:      candle.closeTime,
+        price:                candle.close,
+        indicatorValues,
+        ohlcvValues: {
+          open:   candle.open,
+          high:   candle.high,
+          low:    candle.low,
+          close:  candle.close,
+          volume: candle.volume,
+        },
+        usedOhlcv,
+        conditions:           screener.conditions,
+        notificationsEnabled: screener.notifications_enabled,
+        showIndicators:       screener.show_indicators,
+        showOhlcv:            screener.show_ohlcv,
+        showConditions:       screener.show_conditions,
+        customMessage:        screener.custom_message,
+        userId:               screener.user_id,
+      });
     } catch (err) {
       logger.error(`[AssetEngine] ${this.symbol} ${screener.timeframe} dispatch failed:`, err);
     }

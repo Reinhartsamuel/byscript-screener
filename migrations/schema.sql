@@ -16,12 +16,29 @@ CREATE TABLE IF NOT EXISTS screener_configs (
   timeframe   VARCHAR(10)  NOT NULL,
   enabled                BOOLEAN      NOT NULL DEFAULT TRUE,
   notifications_enabled  BOOLEAN      NOT NULL DEFAULT TRUE,
+  show_indicators   BOOLEAN      NOT NULL DEFAULT TRUE,
+  show_ohlcv        BOOLEAN      NOT NULL DEFAULT TRUE,
+  show_conditions   BOOLEAN      NOT NULL DEFAULT TRUE,
+  custom_message    TEXT,
   created_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
   updated_at             TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE screener_configs
   ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE screener_configs
+  ADD COLUMN IF NOT EXISTS show_indicators BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE screener_configs
+  ADD COLUMN IF NOT EXISTS show_ohlcv BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE screener_configs
+  ADD COLUMN IF NOT EXISTS show_conditions BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE screener_configs
+  ADD COLUMN IF NOT EXISTS custom_message TEXT;
+
+ALTER TABLE screener_signal_events
+  ADD COLUMN IF NOT EXISTS screener_id INTEGER REFERENCES screener_configs(id) ON DELETE SET NULL;
+ALTER TABLE screener_signal_events
+  ADD COLUMN IF NOT EXISTS ohlcv_values JSONB;
 
 -- ─── Indicators per screener ──────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS screener_indicators (

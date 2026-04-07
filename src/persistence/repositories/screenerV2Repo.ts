@@ -5,12 +5,17 @@
 import { query, isPostgresEnabled } from '../db';
 
 export interface ScreenerConfigV2Row {
-  id:        number;
-  user_id:   number;
-  name:      string | null;
-  symbol:    string;
-  timeframe: string;
-  enabled:   boolean;
+  id:                   number;
+  user_id:              number;
+  name:                 string | null;
+  symbol:               string;
+  timeframe:            string;
+  enabled:              boolean;
+  notifications_enabled: boolean;
+  show_indicators:      boolean;
+  show_ohlcv:           boolean;
+  show_conditions:      boolean;
+  custom_message:       string | null;
 }
 
 export interface ScreenerIndicatorRow {
@@ -25,8 +30,8 @@ export interface ScreenerConditionRow {
   id:              number;
   screener_id:     number;
   condition_type:  string;
-  left_operand:    { indicator?: string; params?: Record<string, number | string>; output?: string; value?: number };
-  right_operand:   { indicator?: string; params?: Record<string, number | string>; output?: string; value?: number };
+  left_operand:    { indicator?: string; output?: string; value?: number; ohlcv?: string };
+  right_operand:   { indicator?: string; output?: string; value?: number; ohlcv?: string };
   logic_operator:  'AND' | 'OR';
 }
 
@@ -44,7 +49,9 @@ export async function loadScreenersForSymbol(symbol: string): Promise<LoadedScre
   if (!isPostgresEnabled()) return [];
   try {
     const configs = await query<ScreenerConfigV2Row>(
-      `SELECT id, user_id, name, symbol, timeframe, enabled
+      `SELECT id, user_id, name, symbol, timeframe, enabled,
+              notifications_enabled, show_indicators, show_ohlcv,
+              show_conditions, custom_message
        FROM screener_configs
        WHERE symbol = $1 AND enabled = TRUE AND user_id IS NOT NULL
        ORDER BY id`,

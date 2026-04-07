@@ -5,13 +5,21 @@ import { Card } from './ui/Card';
 import { Badge, StatusDot } from './ui/Badge';
 import type { Screener, ScreenerValues } from '@/lib/api';
 
+type NotifSettings = {
+  notifications_enabled?: boolean;
+  show_indicators?:       boolean;
+  show_ohlcv?:            boolean;
+  show_conditions?:       boolean;
+  custom_message?:        string | null;
+};
+
 interface ScreenerCardProps {
-  screener:               Screener;
-  values?:                ScreenerValues | null;
-  onEdit:                 (s: Screener) => void;
-  onToggle:               (id: number) => void;
-  onDelete:               (id: number) => void;
-  onToggleNotifications:  (id: number, enabled: boolean) => void;
+  screener:          Screener;
+  values?:           ScreenerValues | null;
+  onEdit:            (s: Screener) => void;
+  onToggle:          (id: number) => void;
+  onDelete:          (id: number) => void;
+  onUpdateSettings:  (id: number, settings: NotifSettings) => void;
 }
 
 function formatTime(iso: string | null): string {
@@ -87,6 +95,26 @@ function formatVal(v: number): string {
   return v.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
+function availableVars(screener: Screener): string {
+  const base = ['symbol', 'timeframe', 'open', 'high', 'low', 'close', 'volume'];
+  const indVars: string[] = [];
+  for (const ind of screener.indicators) {
+    const t = ind.indicator_type;
+    const p = ind.params as Record<string, number | string>;
+    if (t === 'ema' || t === 'sma' || t === 'rsi' || t === 'atr') {
+      const len = p['length'] ?? '';
+      if (len) indVars.push(`${t}_${len}`);
+    } else if (t === 'macd') {
+      indVars.push('macd_macd', 'macd_signal', 'macd_histogram');
+    } else if (t === 'bb') {
+      indVars.push('bb_upper', 'bb_middle', 'bb_lower');
+    } else if (t === 'stochastic') {
+      indVars.push('stochastic_k', 'stochastic_d');
+    }
+  }
+  return [...base, ...indVars].map((v) => `{{${v}}}`).join(' ');
+}
+
 // ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
 
 function ActionMenu({
@@ -94,7 +122,7 @@ function ActionMenu({
   onEdit,
   onToggle,
   onDelete,
-}: Omit<ScreenerCardProps, 'screener' | 'onToggleNotifications'> & { screener: Screener }) {
+}: Omit<ScreenerCardProps, 'screener' | 'onUpdateSettings'> & { screener: Screener }) {
   const [open,    setOpen]    = useState(false);
   const menuRef               = useRef<HTMLDivElement>(null);
 
@@ -173,12 +201,18 @@ function ActionMenu({
 
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
-export function ScreenerCard({ screener, values, onEdit, onToggle, onDelete, onToggleNotifications }: ScreenerCardProps) {
+export function ScreenerCard({ screener, values, onEdit, onToggle, onDelete, onUpdateSettings }: ScreenerCardProps) {
   const symbolColor   = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
   const stripeColor   = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
   const isActive      = screener.enabled;
   const ticker        = screener.symbol.replace('USDT', '');
   const notificationsOn = screener.notificationsEnabled !== false;
+
+  const [settingsOpen,  setSettingsOpen]  = useState(false);
+  const [localMessage,  setLocalMessage]  = useState(screener.customMessage ?? '');
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { setLocalMessage(screener.customMessage ?? ''); }, [screener.customMessage]);
 
   return (
     <Card className="overflow-hidden !p-0">
@@ -292,27 +326,82 @@ export function ScreenerCard({ screener, values, onEdit, onToggle, onDelete, onT
           </span>
         </div>
 
-        {/* ── Row 6: notification toggle ── */}
-        <div className="flex items-center justify-between pt-2 border-t border-[var(--border)] mt-2">
-          <div className="flex items-center gap-1.5">
-            <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-            <span className="text-xs text-[var(--text-muted)]">Notifications</span>
+        {/* ── Row 6: notification settings ── */}
+        <div className="pt-2 border-t border-[var(--border)] mt-2">
+          {/* Header row */}
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() => setSettingsOpen((v) => !v)}
+              className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+              <span>Notifications</span>
+              <svg
+                className={['w-3 h-3 transition-transform', settingsOpen ? 'rotate-180' : ''].join(' ')}
+                viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              >
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            <button
+              onClick={() => onUpdateSettings(screener.id, { notifications_enabled: !notificationsOn })}
+              className={[
+                'relative w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none shrink-0',
+                notificationsOn ? 'bg-indigo-600' : 'bg-[var(--border)]',
+              ].join(' ')}
+              aria-label={notificationsOn ? 'Disable notifications' : 'Enable notifications'}
+            >
+              <span className={[
+                'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200',
+                notificationsOn ? 'translate-x-4' : 'translate-x-0',
+              ].join(' ')} />
+            </button>
           </div>
-          <button
-            onClick={() => onToggleNotifications(screener.id, !notificationsOn)}
-            className={[
-              'relative w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none',
-              notificationsOn ? 'bg-indigo-600' : 'bg-[var(--border)]',
-            ].join(' ')}
-            aria-label={notificationsOn ? 'Disable notifications' : 'Enable notifications'}
-          >
-            <span className={[
-              'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform duration-200',
-              notificationsOn ? 'translate-x-4' : 'translate-x-0',
-            ].join(' ')} />
-          </button>
+
+          {/* Expandable settings panel */}
+          {settingsOpen && (
+            <div className="mt-3 space-y-2.5">
+              {/* Checkboxes */}
+              {([
+                ['show_indicators', 'Indicator Values', screener.showIndicators],
+                ['show_ohlcv',      'OHLCV Values',     screener.showOhlcv],
+                ['show_conditions', 'Conditions',       screener.showConditions],
+              ] as [keyof NotifSettings, string, boolean][]).map(([key, label, val]) => (
+                <label key={key} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={val !== false}
+                    onChange={(e) => onUpdateSettings(screener.id, { [key]: e.target.checked })}
+                    className="w-3 h-3 rounded accent-indigo-500"
+                  />
+                  <span className="text-xs text-[var(--text-muted)]">{label}</span>
+                </label>
+              ))}
+
+              {/* Custom message */}
+              <div>
+                <p className="text-[10px] text-[var(--text-muted)] mb-1">Custom message</p>
+                <textarea
+                  rows={2}
+                  value={localMessage}
+                  placeholder="{{symbol}} signal at {{close}}…"
+                  onChange={(e) => {
+                    setLocalMessage(e.target.value);
+                    if (debounceRef.current) clearTimeout(debounceRef.current);
+                    debounceRef.current = setTimeout(() => {
+                      onUpdateSettings(screener.id, { custom_message: e.target.value || null });
+                    }, 1000);
+                  }}
+                  className="w-full text-[10px] bg-[var(--surface)] border border-[var(--border)] rounded-md px-2 py-1.5 text-[var(--text)] resize-none focus:outline-none focus:border-indigo-500"
+                />
+                <p className="text-[9px] text-[var(--text-muted)] mt-1 leading-relaxed break-all">
+                  {availableVars(screener)}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </Card>

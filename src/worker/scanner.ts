@@ -264,7 +264,28 @@ export class Scanner {
 
     // ── Dispatch alert ──────────────────────────────────────────────────────
     try {
-      await dispatchAlert(signal, this.cfg.emaFast, this.cfg.emaSlow);
+      await dispatchAlert({
+        screenerId:           0,
+        screenerName:         `${signal.symbol} ${signal.timeframe}`,
+        symbol:               signal.symbol,
+        timeframe:            signal.timeframe,
+        candleOpenTime:       signal.candleOpenTime,
+        candleCloseTime:      signal.candleCloseTime,
+        price:                signal.price,
+        indicatorValues:      {
+          [`ema:length=${this.cfg.emaFast},source=close`]: signal.emaFastValue,
+          [`ema:length=${this.cfg.emaSlow},source=close`]: signal.emaSlowValue,
+        },
+        ohlcvValues:          { open: signal.price, high: signal.price, low: signal.price, close: signal.price, volume: 0 },
+        usedOhlcv:            new Set<string>(),
+        conditions:           [],
+        notificationsEnabled: true,
+        showIndicators:       true,
+        showOhlcv:            false,
+        showConditions:       false,
+        customMessage:        null,
+        userId:               0,
+      });
     } catch (err: unknown) {
       logger.error('[Scanner] Alert dispatch failed:', err);
       // Do not re-throw — scanner must keep running

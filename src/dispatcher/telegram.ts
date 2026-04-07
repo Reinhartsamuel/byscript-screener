@@ -1,7 +1,6 @@
 import axios from 'axios';
 import { config } from '../config/env';
 import { appStatus } from '../server/app';
-import { CrossSignal } from '../feed/types';
 import { logger } from '../utils/logger';
 
 const MAX_RETRIES = 3;
@@ -24,27 +23,132 @@ function formatTime(timestampMs: number): string {
   });
 }
 
-export function formatAlertMessage(
-  signal: CrossSignal,
-  emaFastPeriod: number,
-  emaSlowPeriod: number,
-): string {
-  const isBullish = signal.signalType === 'bullish_cross';
-  const emoji     = isBullish ? '🟢' : '🔴';
-  const direction = isBullish ? 'Bullish EMA Cross' : 'Bearish EMA Cross';
-  const crossVerb = isBullish ? 'crossed above' : 'crossed below';
-  const timeStr   = formatTime(signal.candleCloseTime);
+function interpolate(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => vars[key] ?? `{{${key}}}`);
+}
 
-  return [
-    `${emoji} <b>${signal.symbol} ${signal.timeframe}</b>`,
-    `<b>${direction}</b>`,
-    `EMA ${emaFastPeriod} ${crossVerb} EMA ${emaSlowPeriod}`,
-    ``,
-    `Price: <code>${signal.price.toFixed(2)}</code>`,
-    `EMA ${emaFastPeriod}: <code>${signal.emaFastValue.toFixed(4)}</code>`,
-    `EMA ${emaSlowPeriod}: <code>${signal.emaSlowValue.toFixed(4)}</code>`,
-    `Time: <code>${timeStr} WIB</code>`,
-  ].join('\n');
+function buildVars(payload: import('./alertDispatcher').DispatchPayload): Record<string, string> {
+  const vars: Record<string, string> = {
+    symbol:    payload.symbol,
+    timeframe: payload.timeframe,
+    open:      payload.ohlcvValues.open.toFixed(2),
+    high:      payload.ohlcvValues.high.toFixed(2),
+    low:       payload.ohlcvValues.low.toFixed(2),
+    close:     payload.ohlcvValues.close.toFixed(2),
+    volume:    payload.ohlcvValues.volume.toFixed(4),
+  };
+
+  for (const [key, val] of Object.entries(payload.indicatorValues)) {
+    const [type, paramsStr] = key.split(':') as [string, string | undefined];
+    const params = Object.fromEntries(
+      (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string]),
+    );
+    const t = type ?? '';
+    if (typeof val === 'number') {
+      const length = params['length'] ?? params['periodK'] ?? '';
+      if (length) vars[`${t}_${length}`] = val.toFixed(4);
+    } else {
+      for (const [outKey, outVal] of Object.entries(val)) {
+        vars[`${t}_${outKey}`] = outVal.toFixed(4);
+      }
+    }
+  }
+
+  return vars;
+}
+
+function tgOperandLabel(op: { indicator?: string; output?: string; value?: number; ohlcv?: string }): string {
+  if (op.ohlcv) return op.ohlcv.charAt(0).toUpperCase() + op.ohlcv.slice(1);
+  if (op.value !== undefined) return String(op.value);
+  if (op.indicator) {
+    const [type, paramsStr] = op.indicator.split(':') as [string, string | undefined];
+    const params = Object.fromEntries(
+      (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string]),
+    );
+    const t      = (type ?? '').toUpperCase();
+    const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+    const output = op.output && op.output !== 'value' ? `·${op.output}` : '';
+    return length ? `${t}(${length})${output}` : t;
+  }
+  return '?';
+}
+
+function tgOperatorLabel(condType: string): string {
+  switch (condType) {
+    case 'cross_above': return 'crossover';
+    case 'cross_below': return 'crossunder';
+    case 'gt':          return '>';
+    case 'gte':         return '>=';
+    case 'lt':          return '<';
+    case 'lte':         return '<=';
+    case 'equal':       return '==';
+    default:            return condType;
+  }
+}
+
+export function formatAlertMessage(payload: import('./alertDispatcher').DispatchPayload): string {
+  const lines: string[] = [];
+
+  const ticker = payload.symbol.replace('USDT', '');
+  const name   = payload.screenerName || `${ticker} ${payload.timeframe}`;
+  lines.push(`📊 <b>${name}</b>`);
+  lines.push('');
+
+  if (payload.customMessage?.trim()) {
+    const vars = buildVars(payload);
+    lines.push(interpolate(payload.customMessage.trim(), vars));
+    lines.push('');
+  }
+
+  if (payload.showIndicators && Object.keys(payload.indicatorValues).length > 0) {
+    for (const [key, val] of Object.entries(payload.indicatorValues)) {
+      const [type, paramsStr] = key.split(':') as [string, string | undefined];
+      const params = Object.fromEntries(
+        (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string]),
+      );
+      const t      = (type ?? '').toUpperCase();
+      const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+      const label  = length ? `${t}(${length})` : t;
+      if (typeof val === 'number') {
+        lines.push(`${label}  <code>${val.toFixed(4)}</code>`);
+      } else {
+        for (const [outKey, outVal] of Object.entries(val)) {
+          lines.push(`${label} · ${outKey}  <code>${outVal.toFixed(4)}</code>`);
+        }
+      }
+    }
+    lines.push('');
+  }
+
+  if (payload.showOhlcv && payload.usedOhlcv.size > 0) {
+    const ohlcvLabels: Record<string, string> = {
+      open: 'Open', high: 'High', low: 'Low', close: 'Close', volume: 'Volume',
+    };
+    for (const field of ['open', 'high', 'low', 'close', 'volume']) {
+      if (payload.usedOhlcv.has(field)) {
+        const raw = payload.ohlcvValues[field as keyof typeof payload.ohlcvValues];
+        lines.push(`${ohlcvLabels[field]}  <code>${raw.toFixed(field === 'volume' ? 4 : 2)}</code>`);
+      }
+    }
+    lines.push('');
+  }
+
+  if (payload.showConditions && payload.conditions.length > 0) {
+    for (let i = 0; i < payload.conditions.length; i++) {
+      const cond   = payload.conditions[i]!;
+      const prefix = i === 0 ? 'IF' : cond.logic_operator;
+      const left   = tgOperandLabel(cond.left_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string });
+      const op     = tgOperatorLabel(cond.condition_type);
+      const right  = tgOperandLabel(cond.right_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string });
+      lines.push(`${prefix} ${left} ${op} ${right}`);
+    }
+    lines.push('');
+  }
+
+  lines.push(`<code>${formatTime(payload.candleCloseTime)}</code>`);
+  lines.push('<i>byScript Screener</i>');
+
+  return lines.join('\n');
 }
 
 export interface TelegramSendResult {

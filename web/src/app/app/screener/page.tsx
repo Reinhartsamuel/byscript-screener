@@ -137,16 +137,30 @@ export default function ScreenerPage() {
     }
   };
 
-  const handleToggleNotifications = async (id: number, enabled: boolean) => {
+  const handleUpdateSettings = async (id: number, settings: {
+    notifications_enabled?: boolean;
+    show_indicators?:       boolean;
+    show_ohlcv?:            boolean;
+    show_conditions?:       boolean;
+    custom_message?:        string | null;
+  }) => {
     setScreeners((prev) =>
-      prev.map((s) => s.id === id ? { ...s, notificationsEnabled: enabled } : s),
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        return {
+          ...s,
+          ...(settings.notifications_enabled !== undefined && { notificationsEnabled: settings.notifications_enabled }),
+          ...(settings.show_indicators !== undefined && { showIndicators: settings.show_indicators }),
+          ...(settings.show_ohlcv !== undefined && { showOhlcv: settings.show_ohlcv }),
+          ...(settings.show_conditions !== undefined && { showConditions: settings.show_conditions }),
+          ...(settings.custom_message !== undefined && { customMessage: settings.custom_message }),
+        };
+      }),
     );
     try {
-      await updateScreener(id, { notifications_enabled: enabled });
+      await updateScreener(id, settings);
     } catch {
-      setScreeners((prev) =>
-        prev.map((s) => s.id === id ? { ...s, notificationsEnabled: !enabled } : s),
-      );
+      void fetchScreeners(); // rollback
     }
   };
 
@@ -283,7 +297,7 @@ export default function ScreenerPage() {
                 onEdit={handleEdit}
                 onToggle={handleToggle}
                 onDelete={handleDelete}
-                onToggleNotifications={handleToggleNotifications}
+                onUpdateSettings={handleUpdateSettings}
               />
             ))}
           </div>

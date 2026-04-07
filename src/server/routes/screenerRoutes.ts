@@ -117,14 +117,25 @@ router.patch('/:id', async (req: Request, res: Response) => {
     const id = parseInt(req.params['id'] ?? '', 10);
     if (isNaN(id)) { res.status(400).json({ error: 'Invalid screener id' }); return; }
 
-    const { enabled, name, notifications_enabled } = req.body as {
-      enabled?:                boolean;
-      name?:                   string;
-      notifications_enabled?:  boolean;
+    const {
+      enabled, name, notifications_enabled,
+      show_indicators, show_ohlcv, show_conditions, custom_message,
+    } = req.body as {
+      enabled?:               boolean;
+      name?:                  string;
+      notifications_enabled?: boolean;
+      show_indicators?:       boolean;
+      show_ohlcv?:            boolean;
+      show_conditions?:       boolean;
+      custom_message?:        string | null;
     };
 
-    if (enabled === undefined && name === undefined && notifications_enabled === undefined) {
-      res.status(400).json({ error: 'enabled, name, or notifications_enabled is required' });
+    if (
+      enabled === undefined && name === undefined &&
+      notifications_enabled === undefined && show_indicators === undefined &&
+      show_ohlcv === undefined && show_conditions === undefined && custom_message === undefined
+    ) {
+      res.status(400).json({ error: 'No valid fields provided' });
       return;
     }
 
@@ -142,6 +153,15 @@ router.patch('/:id', async (req: Request, res: Response) => {
 
     if (notifications_enabled !== undefined) {
       await screenerConfigRepo.updateNotifications(id, req.user!.id, notifications_enabled);
+    }
+
+    const notifSettings: Parameters<typeof screenerConfigRepo.updateNotificationSettings>[2] = {};
+    if (show_indicators !== undefined) notifSettings.show_indicators = show_indicators;
+    if (show_ohlcv !== undefined)      notifSettings.show_ohlcv = show_ohlcv;
+    if (show_conditions !== undefined) notifSettings.show_conditions = show_conditions;
+    if (custom_message !== undefined)  notifSettings.custom_message = custom_message;
+    if (Object.keys(notifSettings).length > 0) {
+      await screenerConfigRepo.updateNotificationSettings(id, req.user!.id, notifSettings);
     }
 
     const row = await screenerConfigRepo.getFullById(id);
@@ -183,6 +203,10 @@ function toFullResponse(row: screenerConfigRepo.FullScreenerRow) {
     timeframe:            row.timeframe,
     enabled:              row.enabled,
     notificationsEnabled: row.notifications_enabled,
+    showIndicators:       row.show_indicators,
+    showOhlcv:            row.show_ohlcv,
+    showConditions:       row.show_conditions,
+    customMessage:        row.custom_message ?? null,
     indicators:           row.indicators,
     conditions:           row.conditions,
     createdAt:            row.created_at,

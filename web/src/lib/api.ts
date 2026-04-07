@@ -38,6 +38,10 @@ export interface Screener {
   timeframe:            string;
   enabled:              boolean;
   notificationsEnabled: boolean;
+  showIndicators:       boolean;
+  showOhlcv:            boolean;
+  showConditions:       boolean;
+  customMessage:        string | null;
   indicators:           ScreenerIndicator[];
   conditions:           ScreenerCondition[];
   createdAt:            string;
@@ -140,7 +144,15 @@ export async function createScreener(payload: CreateScreenerPayload): Promise<Sc
   return res.json() as Promise<Screener>;
 }
 
-export async function updateScreener(id: number, params: { enabled?: boolean; name?: string; notifications_enabled?: boolean }): Promise<Screener> {
+export async function updateScreener(id: number, params: {
+  enabled?:               boolean;
+  name?:                  string;
+  notifications_enabled?: boolean;
+  show_indicators?:       boolean;
+  show_ohlcv?:            boolean;
+  show_conditions?:       boolean;
+  custom_message?:        string | null;
+}): Promise<Screener> {
   const res = await fetch(`/api/backend/screeners/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },

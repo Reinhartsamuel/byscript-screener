@@ -38,6 +38,14 @@ async function run(): Promise<void> {
     `);
     console.log('▶  Column migrations: notifications_enabled applied.');
 
+    await pool.query(`ALTER TABLE screener_configs ADD COLUMN IF NOT EXISTS show_indicators BOOLEAN NOT NULL DEFAULT TRUE`);
+    await pool.query(`ALTER TABLE screener_configs ADD COLUMN IF NOT EXISTS show_ohlcv BOOLEAN NOT NULL DEFAULT TRUE`);
+    await pool.query(`ALTER TABLE screener_configs ADD COLUMN IF NOT EXISTS show_conditions BOOLEAN NOT NULL DEFAULT TRUE`);
+    await pool.query(`ALTER TABLE screener_configs ADD COLUMN IF NOT EXISTS custom_message TEXT`);
+    await pool.query(`ALTER TABLE screener_signal_events ADD COLUMN IF NOT EXISTS screener_id INTEGER REFERENCES screener_configs(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE screener_signal_events ADD COLUMN IF NOT EXISTS ohlcv_values JSONB`);
+    console.log('▶  Column migrations: notification settings + signal event columns applied.');
+
     console.log('\n🎉  Done.');
   } finally {
     await pool.end();
