@@ -65,6 +65,59 @@ export interface CreateScreenerPayload {
   conditions:  CreateConditionPayload[];
 }
 
+// ─── Screener values (live indicator output) ──────────────────────────────────
+
+export interface ScreenerValues {
+  symbol:    string;
+  timeframe: string;
+  candle: {
+    openTime: number;
+    open:     number;
+    high:     number;
+    low:      number;
+    close:    number;
+    volume:   number;
+  } | null;
+  indicators: Record<string, number | Record<string, number> | null>;
+}
+
+export async function getScreenerValues(id: number): Promise<ScreenerValues> {
+  const res = await fetch(`/api/backend/screeners/${id}/values`, {
+    cache:   'no-store',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<ScreenerValues>;
+}
+
+// ─── SSE subscription ─────────────────────────────────────────────────────────
+
+export function subscribeToCandles(
+  onCandle: (event: { type: string; symbol: string; timeframe: string }) => void,
+): () => void {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('screener_token') : null;
+  if (!token) return () => {};
+
+  const backendUrl = process.env['NEXT_PUBLIC_BACKEND_URL']
+    ?? 'https://byscript-screener-production.up.railway.app';
+  const url = `${backendUrl}/events?token=${encodeURIComponent(token)}`;
+  const es  = new EventSource(url);
+
+  es.onmessage = (e) => {
+    try {
+      const data = JSON.parse(e.data as string) as { type: string; symbol?: string; timeframe?: string };
+      if (data.type === 'candle' && data.symbol && data.timeframe) {
+        onCandle(data as { type: string; symbol: string; timeframe: string });
+      }
+    } catch { /* ignore parse errors */ }
+  };
+
+  // EventSource auto-reconnects on error — no action needed
+  es.onerror = () => {};
+
+  return () => es.close();
+}
+
 export async function getScreeners(): Promise<Screener[]> {
   const res = await fetch('/api/backend/screeners', {
     cache: 'no-store',

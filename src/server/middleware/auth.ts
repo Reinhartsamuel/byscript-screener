@@ -19,13 +19,15 @@ interface JwtPayload {
 }
 
 export function verifyJWT(req: Request, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith('Bearer ')) {
+  // Accept token from query param (needed for EventSource which can't set headers)
+  const tokenFromQuery = req.query['token'] as string | undefined;
+  const authHeader     = req.headers.authorization;
+  const token = tokenFromQuery ?? (authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null);
+
+  if (!token) {
     res.status(401).json({ error: 'Missing or invalid Authorization header' });
     return;
   }
-
-  const token = authHeader.slice(7);
   const secret = config.auth.jwtSecret;
 
   if (!secret) {

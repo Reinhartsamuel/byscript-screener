@@ -3,10 +3,11 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Card } from './ui/Card';
 import { Badge, StatusDot } from './ui/Badge';
-import type { Screener } from '@/lib/api';
+import type { Screener, ScreenerValues } from '@/lib/api';
 
 interface ScreenerCardProps {
   screener:               Screener;
+  values?:                ScreenerValues | null;
   onEdit:                 (s: Screener) => void;
   onToggle:               (id: number) => void;
   onDelete:               (id: number) => void;
@@ -67,6 +68,23 @@ function operandLabel(op: { indicator?: string; output?: string; value?: number;
     return keyParam ? `${label}(${keyParam})${outputSuffix}` : label;
   }
   return '?';
+}
+
+function indicatorKeyLabel(key: string): string {
+  const [type, paramsStr] = key.split(':') as [string, string | undefined];
+  const params = Object.fromEntries(
+    (paramsStr ?? '').split(',').filter(Boolean).map((p) => {
+      const [k, ...rest] = p.split('=') as [string, ...string[]];
+      return [k ?? '', rest.join('=')];
+    }),
+  );
+  const t      = (type ?? '').toUpperCase();
+  const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+  return length ? `${t}(${length})` : t;
+}
+
+function formatVal(v: number): string {
+  return v.toLocaleString('en-US', { maximumFractionDigits: 4 });
 }
 
 // ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
@@ -155,7 +173,7 @@ function ActionMenu({
 
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
-export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNotifications }: ScreenerCardProps) {
+export function ScreenerCard({ screener, values, onEdit, onToggle, onDelete, onToggleNotifications }: ScreenerCardProps) {
   const symbolColor   = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
   const stripeColor   = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
   const isActive      = screener.enabled;
@@ -223,6 +241,42 @@ export function ScreenerCard({ screener, onEdit, onToggle, onDelete, onToggleNot
             </div>
           ))}
         </div>
+
+        {/* ── Indicator values ── */}
+        {values && Object.keys(values.indicators).length > 0 && (
+          <div className="mt-3 pt-3 border-t border-[var(--border)] space-y-1.5">
+            {Object.entries(values.indicators).map(([key, val]) => {
+              if (val === null) return null;
+              if (typeof val === 'object') {
+                return Object.entries(val).map(([outKey, outVal]) => (
+                  <div key={`${key}-${outKey}`} className="flex items-center justify-between">
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      {indicatorKeyLabel(key)}
+                      <span className="opacity-60"> · {outKey}</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-[var(--text)]">
+                      {formatVal(outVal)}
+                    </span>
+                  </div>
+                ));
+              }
+              return (
+                <div key={key} className="flex items-center justify-between">
+                  <span className="text-[10px] text-[var(--text-muted)]">{indicatorKeyLabel(key)}</span>
+                  <span className="text-[10px] font-mono text-[var(--text)]">{formatVal(val)}</span>
+                </div>
+              );
+            })}
+            {values.candle && (
+              <div className="flex items-center justify-between pt-1.5 border-t border-[var(--border-light)]">
+                <span className="text-[10px] text-[var(--text-muted)]">Close</span>
+                <span className="text-[10px] font-mono font-semibold text-[var(--text)]">
+                  {values.candle.close.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ── Divider ── */}
         <div className="border-t border-[var(--border)] mb-3" />

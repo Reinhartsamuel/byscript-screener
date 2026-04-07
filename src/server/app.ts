@@ -13,6 +13,7 @@ import { authRouter } from './routes/authRoutes';
 import { screenerRouter } from './routes/screenerRoutes';
 import { candleRouter } from './routes/candleRoutes';
 import { adminRouter } from './routes/adminRoutes';
+import { addSseClient, removeSseClient } from './sse';
 
 // ─── AppStatus ────────────────────────────────────────────────────────────────
 
@@ -218,6 +219,33 @@ export function createApp(): express.Application {
     await removeConnection(userId);
     logger.info(`[TelegramConnect] User id=${userId} disconnected`);
     res.json({ ok: true });
+  });
+
+  /**
+   * GET /events — SSE stream
+   * Frontend subscribes here to receive real-time candle close events.
+   * Requires JWT auth (via Authorization header or ?token= query param for EventSource).
+   */
+  app.get('/events', verifyJWT, (req: Request, res: Response) => {
+    res.setHeader('Content-Type',      'text/event-stream');
+    res.setHeader('Cache-Control',     'no-cache');
+    res.setHeader('Connection',        'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no'); // disable nginx buffering
+
+    // Initial heartbeat so the client knows the connection is alive
+    res.write('data: {"type":"connected"}\n\n');
+
+    addSseClient(res);
+
+    // Heartbeat every 30 s to keep the connection alive through proxies
+    const heartbeat = setInterval(() => {
+      try { res.write('data: {"type":"ping"}\n\n'); } catch { /* ignore */ }
+    }, 30_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      removeSseClient(res);
+    });
   });
 
   return app;

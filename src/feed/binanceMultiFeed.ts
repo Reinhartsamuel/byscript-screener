@@ -3,6 +3,7 @@ import { Candle } from './types';
 import { ScanPair } from '../config/scanPairs';
 import { appStatus } from '../server/app';
 import { insertCandle } from '../persistence/repositories/candleRepo';
+import { broadcastCandle } from '../server/sse';
 import { logger } from '../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -221,6 +222,7 @@ export class BinanceMultiFeed {
         .then(() => {
           logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`);
           appStatus.lastCandle[candle.symbol] = candle.closeTime;
+          broadcastCandle(candle.symbol, candle.interval);
         })
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
 

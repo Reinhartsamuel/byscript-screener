@@ -1,55 +1,103 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Topbar } from '@/components/Topbar';
 import { Button } from '@/components/ui/Button';
 import { ScreenerCard } from '@/components/ScreenerCard';
 import { CreateScreenerModal } from '@/components/CreateScreenerModal';
-import { getScreeners, updateScreener, deleteScreener, type Screener } from '@/lib/api';
+import {
+  getScreeners,
+  getScreenerValues,
+  updateScreener,
+  deleteScreener,
+  subscribeToCandles,
+  type Screener,
+  type ScreenerValues,
+} from '@/lib/api';
 
 type FilterTab = 'all' | 'active' | 'paused';
 
 export default function ScreenerPage() {
   const [screeners,       setScreeners]       = useState<Screener[]>([]);
+  const [values,          setValues]          = useState<Record<number, ScreenerValues>>({});
   const [loading,         setLoading]         = useState(true);
   const [error,           setError]           = useState<string | null>(null);
   const [lastUpdated,     setLastUpdated]     = useState<Date | null>(null);
   const [showModal,       setShowModal]       = useState(false);
   const [editingScreener, setEditingScreener] = useState<Screener | undefined>(undefined);
   const [filter,          setFilter]          = useState<FilterTab>('all');
+  const screenersRef = useRef<Screener[]>([]);
+
+  // ── Fetch indicator values for active screeners ────────────────────────────
+
+  const fetchValues = useCallback(async (list: Screener[]) => {
+    const active = list.filter((s) => s.enabled);
+    const results = await Promise.allSettled(
+      active.map((s) => getScreenerValues(s.id).then((v) => ({ id: s.id, v }))),
+    );
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const r of results) {
+        if (r.status === 'fulfilled') next[r.value.id] = r.value.v;
+      }
+      return next;
+    });
+  }, []);
+
+  // ── Fetch screeners + their values ─────────────────────────────────────────
 
   const fetchScreeners = useCallback(async () => {
     try {
       const data = await getScreeners();
       setScreeners(data);
+      screenersRef.current = data;
       setLastUpdated(new Date());
       setError(null);
+      void fetchValues(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to reach backend';
       setError(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchValues]);
 
-  // Initial fetch + 15s auto-refresh
+  // ── Initial load ───────────────────────────────────────────────────────────
+
   useEffect(() => {
     void fetchScreeners();
-    const interval = setInterval(() => void fetchScreeners(), 15_000);
-    return () => clearInterval(interval);
   }, [fetchScreeners]);
 
-  const activeCount = screeners.filter((s) => s.enabled).length;
-  const filtered    = screeners.filter((s) => filter === 'all' || (filter === 'active' ? s.enabled : !s.enabled));
+  // ── SSE subscription — refresh values when a candle closes ────────────────
 
-  // ── Handlers ──────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const unsub = subscribeToCandles(() => {
+      void fetchValues(screenersRef.current);
+    });
+    return unsub;
+  }, [fetchValues]);
+
+  // ── Derived ───────────────────────────────────────────────────────────────
+
+  const activeCount = screeners.filter((s) => s.enabled).length;
+  const filtered    = screeners.filter(
+    (s) => filter === 'all' || (filter === 'active' ? s.enabled : !s.enabled),
+  );
+
+  // ── Handlers ──────────────────────────────────────────────────────────────
 
   const handleCreated = (s: Screener) => {
     setScreeners((prev) => [s, ...prev]);
+    screenersRef.current = [s, ...screenersRef.current];
+    void getScreenerValues(s.id)
+      .then((v) => setValues((prev) => ({ ...prev, [s.id]: v })))
+      .catch(() => {/* no-op */});
   };
 
-  const handleUpdated = (s: Screener) =>
+  const handleUpdated = (s: Screener) => {
     setScreeners((prev) => prev.map((x) => (x.id === s.id ? s : x)));
+    screenersRef.current = screenersRef.current.map((x) => (x.id === s.id ? s : x));
+  };
 
   const handleEdit = (s: Screener) => {
     setEditingScreener(s);
@@ -60,44 +108,45 @@ export default function ScreenerPage() {
     const current = screeners.find((s) => s.id === id);
     if (!current) return;
     const newEnabled = !current.enabled;
-
-    // Optimistic update
     setScreeners((prev) =>
       prev.map((s) => s.id === id ? { ...s, enabled: newEnabled } : s),
     );
-
+    screenersRef.current = screenersRef.current.map((s) =>
+      s.id === id ? { ...s, enabled: newEnabled } : s,
+    );
     try {
       await updateScreener(id, { enabled: newEnabled });
     } catch {
-      // Rollback on error
       setScreeners((prev) =>
         prev.map((s) => s.id === id ? { ...s, enabled: current.enabled } : s),
+      );
+      screenersRef.current = screenersRef.current.map((s) =>
+        s.id === id ? { ...s, enabled: current.enabled } : s,
       );
     }
   };
 
+  const handleDelete = async (id: number) => {
+    setScreeners((prev) => prev.filter((s) => s.id !== id));
+    screenersRef.current = screenersRef.current.filter((s) => s.id !== id);
+    setValues((prev) => { const n = { ...prev }; delete n[id]; return n; });
+    try {
+      await deleteScreener(id);
+    } catch {
+      void fetchScreeners();
+    }
+  };
+
   const handleToggleNotifications = async (id: number, enabled: boolean) => {
-    // Optimistic update
     setScreeners((prev) =>
       prev.map((s) => s.id === id ? { ...s, notificationsEnabled: enabled } : s),
     );
     try {
       await updateScreener(id, { notifications_enabled: enabled });
     } catch {
-      // Rollback
       setScreeners((prev) =>
         prev.map((s) => s.id === id ? { ...s, notificationsEnabled: !enabled } : s),
       );
-    }
-  };
-
-  const handleDelete = async (id: number) => {
-    // Optimistic removal
-    setScreeners((prev) => prev.filter((s) => s.id !== id));
-    try {
-      await deleteScreener(id);
-    } catch {
-      void fetchScreeners();
     }
   };
 
@@ -111,7 +160,7 @@ export default function ScreenerPage() {
     setEditingScreener(undefined);
   };
 
-  // ── Render ────────────────────────────────────────────────────────────────────
+  // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <>
@@ -131,7 +180,9 @@ export default function ScreenerPage() {
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 {lastUpdated && (
                   <span>
-                    {lastUpdated.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    {lastUpdated.toLocaleTimeString('id-ID', {
+                      hour: '2-digit', minute: '2-digit', second: '2-digit',
+                    })}
                   </span>
                 )}
               </div>
@@ -188,7 +239,7 @@ export default function ScreenerPage() {
         {/* Loading skeleton */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {Array.from({ length: 6 }).map((_, i) => (
+            {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="bg-[var(--surface)] border border-[var(--border)] rounded-xl p-5 animate-pulse">
                 <div className="h-3 bg-[var(--border-light)] rounded w-1/3 mb-4" />
                 <div className="h-6 bg-[var(--border-light)] rounded w-1/2 mb-2" />
@@ -210,7 +261,7 @@ export default function ScreenerPage() {
             </p>
             <p className="text-xs text-[var(--text-muted)] mb-5">
               {filter === 'all'
-                ? 'Create a screener to start monitoring your conditions'
+                ? 'Create a screener to start monitoring signals'
                 : 'Change the filter to see other screeners'}
             </p>
             {filter === 'all' && (
@@ -228,6 +279,7 @@ export default function ScreenerPage() {
               <ScreenerCard
                 key={s.id}
                 screener={s}
+                values={values[s.id] ?? null}
                 onEdit={handleEdit}
                 onToggle={handleToggle}
                 onDelete={handleDelete}

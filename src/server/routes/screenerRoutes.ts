@@ -1,5 +1,8 @@
 import { Router, Request, Response } from 'express';
 import * as screenerConfigRepo from '../../persistence/repositories/screenerConfigRepo';
+import { fetchCandles } from '../../persistence/repositories/candleRepo';
+import { IndicatorRegistry } from '../../engine/indicators/IndicatorRegistry';
+import type { IndicatorValue } from '../../engine/indicators/IndicatorBase';
 import { logger } from '../../utils/logger';
 
 const router = Router();
@@ -12,6 +15,58 @@ router.get('/', async (req: Request, res: Response) => {
   } catch (err) {
     logger.error('[ScreenerRoutes] GET /screeners error:', err);
     res.status(500).json({ error: 'Failed to fetch screeners' });
+  }
+});
+
+/** GET /screeners/:id/values — compute latest indicator values for a screener */
+router.get('/:id/values', async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params['id'] ?? '', 10);
+    if (isNaN(id)) { res.status(400).json({ error: 'Invalid screener id' }); return; }
+
+    const screener = await screenerConfigRepo.getFullById(id);
+    if (!screener || screener.user_id !== req.user!.id) {
+      res.status(404).json({ error: 'Screener not found' }); return;
+    }
+
+    const values: Record<string, IndicatorValue | null> = {};
+
+    for (const ind of screener.indicators) {
+      const key = IndicatorRegistry.key(ind.indicator_type, ind.params);
+      try {
+        const instance = IndicatorRegistry.create(ind.indicator_type, ind.params);
+        const candles  = await fetchCandles(
+          screener.symbol,
+          screener.timeframe,
+          instance.warmupPeriod() + 100,
+        );
+
+        let lastValue: IndicatorValue | null = null;
+        for (const candle of candles) {
+          const result = instance.update(candle);
+          if (result !== null) lastValue = result.value;
+        }
+
+        values[key] = lastValue;
+      } catch (err) {
+        values[key] = null;
+        logger.warn(`[ScreenerRoutes] Indicator compute failed ${ind.indicator_type}:`, err);
+      }
+    }
+
+    // Latest candle
+    const latestCandles = await fetchCandles(screener.symbol, screener.timeframe, 1);
+    const latest = latestCandles[latestCandles.length - 1] ?? null;
+
+    res.json({
+      symbol:     screener.symbol,
+      timeframe:  screener.timeframe,
+      candle:     latest ?? null,
+      indicators: values,
+    });
+  } catch (err) {
+    logger.error('[ScreenerRoutes] GET /screeners/:id/values error:', err);
+    res.status(500).json({ error: 'Failed to compute indicator values' });
   }
 });
 
