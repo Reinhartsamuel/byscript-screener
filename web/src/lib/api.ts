@@ -205,6 +205,15 @@ export async function updateScreener(id: number, params: {
   return res.json() as Promise<Screener>;
 }
 
+export async function duplicateScreener(id: number): Promise<Screener> {
+  const res = await fetch(`/api/backend/screeners/${id}/duplicate`, {
+    method:  'POST',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<Screener>;
+}
+
 export async function deleteScreener(id: number): Promise<void> {
   const res = await fetch(`/api/backend/screeners/${id}`, {
     method: 'DELETE',

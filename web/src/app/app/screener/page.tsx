@@ -11,6 +11,7 @@ import {
   getScreenerValues,
   updateScreener,
   deleteScreener,
+  duplicateScreener,
   subscribeToCandles,
   type Screener,
   type ScreenerValues,
@@ -122,7 +123,7 @@ export default function ScreenerPage() {
     try { await deleteScreener(id); } catch { void fetchScreeners(); }
   };
 
-  const handleToggleNotifications = async (id: number, enabled: boolean) => {
+  const handleToggleAlerts = async (id: number, enabled: boolean) => {
     setScreeners((prev) =>
       prev.map((s) => s.id === id ? { ...s, notificationsEnabled: enabled } : s),
     );
@@ -132,6 +133,18 @@ export default function ScreenerPage() {
       setScreeners((prev) =>
         prev.map((s) => s.id === id ? { ...s, notificationsEnabled: !enabled } : s),
       );
+    }
+  };
+
+  const handleDuplicate = async (id: number) => {
+    try {
+      const copy = await duplicateScreener(id);
+      setScreeners((prev) => [...prev, copy]);
+      void getScreenerValues(copy.id).then((v) =>
+        setValues((prev) => ({ ...prev, [copy.id]: v }))
+      );
+    } catch {
+      // silent fail
     }
   };
 
@@ -241,8 +254,11 @@ export default function ScreenerPage() {
               <ScreenerCard
                 key={s.id}
                 screener={s}
-                notificationsOn={s.notificationsEnabled !== false}
-                onToggleNotifications={handleToggleNotifications}
+                onEdit={handleEdit}
+                onToggle={handleToggle}
+                onDuplicate={handleDuplicate}
+                onDelete={handleDelete}
+                onToggleAlerts={handleToggleAlerts}
                 onClick={setSelectedScreener}
               />
             ))}

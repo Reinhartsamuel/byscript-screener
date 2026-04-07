@@ -193,6 +193,50 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+/** POST /screeners/:id/duplicate — clone a screener */
+router.post('/:id/duplicate', async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params['id'] ?? '', 10);
+    if (isNaN(id)) { res.status(400).json({ error: 'Invalid id' }); return; }
+
+    const original = await screenerConfigRepo.getFullById(id);
+    if (!original || original.user_id !== req.user!.id) {
+      res.status(404).json({ error: 'Screener not found' }); return;
+    }
+
+    const copy = await screenerConfigRepo.create(req.user!.id, {
+      name:       (original.name ?? `${original.symbol} ${original.timeframe}`) + ' - Copy',
+      symbol:     original.symbol,
+      timeframe:  original.timeframe,
+      indicators: original.indicators.map((ind, i) => ({
+        type:          ind.indicator_type,
+        params:        ind.params,
+        display_order: i,
+      })),
+      conditions: original.conditions.map((cond) => ({
+        condition_type: cond.condition_type,
+        left_operand:   cond.left_operand as Record<string, unknown>,
+        right_operand:  cond.right_operand as Record<string, unknown>,
+        logic_operator: cond.logic_operator as 'AND' | 'OR',
+      })),
+    });
+
+    // Start with notifications disabled on the copy
+    await screenerConfigRepo.updateNotificationSettings(copy.id, req.user!.id, {
+      notifications_enabled: false,
+    });
+
+    const full = await screenerConfigRepo.getFullById(copy.id);
+    if (!full) { res.status(500).json({ error: 'Failed to fetch duplicated screener' }); return; }
+
+    logger.info(`[ScreenerRoutes] Duplicated screener id=${id} → id=${copy.id}`);
+    res.status(201).json(toFullResponse(full));
+  } catch (err) {
+    logger.error('[ScreenerRoutes] POST /screeners/:id/duplicate error:', err);
+    res.status(500).json({ error: 'Failed to duplicate screener' });
+  }
+});
+
 /** PATCH /screeners/:id — toggle enabled/disabled or rename */
 router.patch('/:id', async (req: Request, res: Response) => {
   try {
