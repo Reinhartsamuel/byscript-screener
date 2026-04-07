@@ -1,8 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Card } from './ui/Card';
-import { Button } from './ui/Button';
 import {
   getTelegramStatus,
   requestTelegramConnect,
@@ -12,35 +10,119 @@ import {
   type TelegramStatus,
 } from '@/lib/api';
 
-// ─── State machine ────────────────────────────────────────────────────────────
 type ConnectionState = 'loading' | 'idle' | 'waiting' | 'verifying' | 'connected' | 'failed';
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
+// ── Shared style tokens ────────────────────────────────────────────────────────
+const T = {
+  section: {
+    background: '#161b22',
+    border: '1px solid #21262d',
+    borderRadius: '10px',
+    overflow: 'hidden',
+  } as React.CSSProperties,
+  sectionHeader: {
+    padding: '16px 20px 14px',
+    borderBottom: '1px solid #21262d',
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  } as React.CSSProperties,
+  sectionTitle: {
+    fontSize: '13px',
+    fontWeight: 600,
+    color: '#e6edf3',
+    marginBottom: '2px',
+  } as React.CSSProperties,
+  sectionSub: {
+    fontSize: '11px',
+    color: '#7d8590',
+  } as React.CSSProperties,
+  sectionBody: {
+    padding: '18px 20px',
+  } as React.CSSProperties,
+  btnGhost: {
+    background: 'transparent',
+    border: '1px solid #30363d',
+    borderRadius: '6px',
+    color: '#c9d1d9',
+    fontSize: '11px',
+    fontWeight: 500,
+    padding: '6px 12px',
+    cursor: 'pointer',
+  } as React.CSSProperties,
+  btnDanger: {
+    background: 'transparent',
+    border: '1px solid rgba(248,81,73,0.3)',
+    borderRadius: '6px',
+    color: '#f85149',
+    fontSize: '11px',
+    fontWeight: 500,
+    padding: '6px 12px',
+    cursor: 'pointer',
+  } as React.CSSProperties,
+  btnPrimary: {
+    background: '#00e5c3',
+    border: 'none',
+    borderRadius: '6px',
+    color: '#0d1117',
+    fontSize: '12px',
+    fontWeight: 700,
+    padding: '8px 16px',
+    cursor: 'pointer',
+    letterSpacing: '0.02em',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '7px',
+  } as React.CSSProperties,
+  btnSecondary: {
+    background: '#21262d',
+    border: '1px solid #30363d',
+    borderRadius: '6px',
+    color: '#c9d1d9',
+    fontSize: '11px',
+    fontWeight: 500,
+    padding: '6px 12px',
+    cursor: 'pointer',
+  } as React.CSSProperties,
+};
 
-function StatusPill({ state }: { state: ConnectionState }) {
-  if (state === 'loading') return null;
-
-  const configs: Partial<Record<ConnectionState, { color: string; dot: string; label: string }>> = {
-    idle:       { color: 'text-[var(--text-muted)]',  dot: 'bg-slate-500',    label: 'Not connected' },
-    waiting:    { color: 'text-amber-400',             dot: 'bg-amber-400',    label: 'Waiting…' },
-    verifying:  { color: 'text-indigo-400',            dot: 'bg-indigo-400 animate-pulse', label: 'Verifying…' },
-    connected:  { color: 'text-emerald-400',           dot: 'bg-emerald-400',  label: 'Connected' },
-    failed:     { color: 'text-red-400',               dot: 'bg-red-400',      label: 'Not found' },
-  };
-
-  const cfg = configs[state];
-  if (!cfg) return null;
-
+// ── Connected badge ────────────────────────────────────────────────────────────
+function ConnectedBadge() {
   return (
-    <div className={`flex items-center gap-1.5 text-xs font-medium ${cfg.color}`}>
-      <span className={`w-2 h-2 rounded-full shrink-0 ${cfg.dot}`} />
-      {cfg.label}
+    <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: '#3fb950', fontWeight: 500 }}>
+      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#3fb950', display: 'inline-block' }} />
+      Connected
     </div>
   );
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+// ── Step number circle ─────────────────────────────────────────────────────────
+function StepNum({ n }: { n: number }) {
+  return (
+    <div style={{
+      width: '22px', height: '22px', borderRadius: '50%',
+      background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)',
+      color: '#818cf8', fontSize: '11px', fontWeight: 700,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      flexShrink: 0, marginTop: '2px',
+    }}>
+      {n}
+    </div>
+  );
+}
 
+// ── Spinner ────────────────────────────────────────────────────────────────────
+function Spinner() {
+  return (
+    <div style={{
+      width: '16px', height: '16px', borderRadius: '50%',
+      border: '2px solid #30363d', borderTopColor: '#6366f1',
+      animation: 'spin 0.7s linear infinite', flexShrink: 0,
+    }} />
+  );
+}
+
+// ── Main component ─────────────────────────────────────────────────────────────
 export function TelegramConnectionCard() {
   const [state,       setState]       = useState<ConnectionState>('loading');
   const [status,      setStatus]      = useState<TelegramStatus | null>(null);
@@ -49,7 +131,6 @@ export function TelegramConnectionCard() {
   const [testSending, setTestSending] = useState(false);
   const [toast,       setToast]       = useState<string | null>(null);
 
-  // Load initial status
   useEffect(() => {
     void (async () => {
       try {
@@ -67,8 +148,6 @@ export function TelegramConnectionCard() {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
   };
-
-  // ── Handlers ────────────────────────────────────────────────────────────────
 
   const handleConnect = async () => {
     setState('waiting');
@@ -127,160 +206,189 @@ export function TelegramConnectionCard() {
 
   const handleCancel = () => setState('idle');
 
-  // ── Render ──────────────────────────────────────────────────────────────────
+  // Initials avatar letter
+  const avatarLetter = status?.displayName
+    ? status.displayName.charAt(0).toUpperCase()
+    : 'T';
 
   return (
-    <Card>
-      {/* Header */}
-      <div className="flex items-start justify-between mb-5">
-        <div>
-          <h2 className="text-sm font-semibold text-[var(--text)]">Telegram Alerts</h2>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Receive EMA cross signals in your Telegram chat
-          </p>
-        </div>
-        <StatusPill state={state} />
-      </div>
+    <>
+      {/* Spinner keyframe injected once */}
+      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
 
-      {/* ── idle ── */}
-      {state === 'idle' && (
-        <div className="space-y-4">
-          <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-            Connect your Telegram account to receive real-time EMA cross alerts
-            directly in your Telegram chat.
-          </p>
-          <Button onClick={() => void handleConnect()}>
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.447 1.394c-.16.16-.295.295-.605.295l.213-3.053 5.56-5.023c.242-.213-.054-.333-.373-.12L7.26 13.847l-2.94-.918c-.64-.203-.653-.64.136-.954l11.478-4.426c.534-.194 1.003.13.96.672z" />
-            </svg>
-            Connect Telegram
-          </Button>
-        </div>
-      )}
-
-      {/* ── loading ── */}
-      {state === 'loading' && (
-        <div className="flex items-center gap-2 text-sm text-[var(--text-muted)]">
-          <div className="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-          Loading…
-        </div>
-      )}
-
-      {/* ── waiting ── */}
-      {state === 'waiting' && (
-        <div className="space-y-5">
-          <div className="space-y-4">
-            {/* Step 1 */}
-            <div className="flex gap-3">
-              <div className="w-6 h-6 rounded-full bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">1</div>
-              <div>
-                <p className="text-sm font-medium text-[var(--text)] mb-1.5">Open the bot</p>
-                <a
-                  href={deepLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm text-indigo-400 hover:text-indigo-300 transition-colors font-medium"
-                >
-                  {botUsername}
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </a>
-              </div>
-            </div>
-
-            {/* Step 2 */}
-            <div className="flex gap-3">
-              <div className="w-6 h-6 rounded-full bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">2</div>
-              <div>
-                <p className="text-sm font-medium text-[var(--text)]">Send <code className="bg-[var(--surface-2)] border border-[var(--border)] px-1.5 py-0.5 rounded text-indigo-400 text-xs">/start</code> to the bot</p>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">Tap Start or type /start in the chat</p>
-              </div>
-            </div>
-
-            {/* Step 3 */}
-            <div className="flex gap-3">
-              <div className="w-6 h-6 rounded-full bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">3</div>
-              <div>
-                <p className="text-sm font-medium text-[var(--text)]">Come back here and click Verify</p>
-              </div>
-            </div>
+      <div style={T.section}>
+        {/* ── Header ── */}
+        <div style={T.sectionHeader}>
+          <div>
+            <p style={T.sectionTitle}>Telegram Alerts</p>
+            <p style={T.sectionSub}>Receive EMA cross signals in your Telegram chat</p>
           </div>
-
-          <div className="flex gap-3">
-            <Button onClick={() => void handleVerify()}>Verify Connection</Button>
-            <Button variant="ghost" onClick={handleCancel}>Cancel</Button>
-          </div>
+          {state === 'connected' && <ConnectedBadge />}
         </div>
-      )}
 
-      {/* ── verifying ── */}
-      {state === 'verifying' && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 text-sm text-[var(--text-muted)]">
-            <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin shrink-0" />
-            Checking if you've started the bot…
-          </div>
-          <Button loading disabled>Verifying…</Button>
-        </div>
-      )}
+        {/* ── Body ── */}
+        <div style={T.sectionBody}>
 
-      {/* ── connected ── */}
-      {state === 'connected' && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 p-3 bg-emerald-900/15 border border-emerald-800/30 rounded-xl">
-            <div className="w-9 h-9 rounded-full bg-emerald-800/30 flex items-center justify-center shrink-0">
-              <svg className="w-5 h-5 text-emerald-400" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.447 1.394c-.16.16-.295.295-.605.295l.213-3.053 5.56-5.023c.242-.213-.054-.333-.373-.12L7.26 13.847l-2.94-.918c-.64-.203-.653-.64.136-.954l11.478-4.426c.534-.194 1.003.13.96.672z" />
-              </svg>
+          {/* loading */}
+          {state === 'loading' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: '#7d8590' }}>
+              <Spinner />
+              Loading…
             </div>
-            <div className="min-w-0">
-              {status?.displayName && (
-                <p className="text-sm font-medium text-[var(--text)]">{status.displayName}</p>
-              )}
-              {status?.username && (
-                <p className="text-xs text-[var(--text-muted)]">{status.username}</p>
-              )}
-              <p className="text-xs text-[var(--text-muted)]">
-                Alerts are being sent via {botUsername}
+          )}
+
+          {/* idle */}
+          {state === 'idle' && (
+            <div>
+              <p style={{ fontSize: '13px', color: '#7d8590', lineHeight: 1.6, marginBottom: '16px' }}>
+                Connect your Telegram account to receive real-time alerts directly in your Telegram chat.
               </p>
+              <button style={T.btnPrimary} onClick={() => void handleConnect()}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.447 1.394c-.16.16-.295.295-.605.295l.213-3.053 5.56-5.023c.242-.213-.054-.333-.373-.12L7.26 13.847l-2.94-.918c-.64-.203-.653-.64.136-.954l11.478-4.426c.534-.194 1.003.13.96.672z" />
+                </svg>
+                Connect Telegram
+              </button>
             </div>
-          </div>
+          )}
 
-          <div className="flex gap-3">
-            <Button variant="secondary" size="sm" loading={testSending} onClick={() => void handleTest()}>
-              Send Test Message
-            </Button>
-            <Button variant="danger" size="sm" onClick={() => void handleDisconnect()}>
-              Disconnect
-            </Button>
-          </div>
-        </div>
-      )}
+          {/* waiting */}
+          {state === 'waiting' && (
+            <div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '20px' }}>
+                {/* Step 1 */}
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <StepNum n={1} />
+                  <div>
+                    <p style={{ fontSize: '13px', fontWeight: 500, color: '#e6edf3', marginBottom: '6px' }}>Open the bot</p>
+                    <a
+                      href={deepLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ fontSize: '13px', color: '#818cf8', fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                    >
+                      {botUsername}
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </a>
+                  </div>
+                </div>
 
-      {/* ── failed ── */}
-      {state === 'failed' && (
-        <div className="space-y-4">
-          <div className="p-3 bg-red-900/20 border border-red-800/30 rounded-xl">
-            <p className="text-sm font-medium text-red-400 mb-1">Could not verify your account</p>
-            <p className="text-xs text-red-400/70">
-              Make sure you opened {botUsername} and sent{' '}
-              <code className="bg-red-900/30 px-1 rounded">/start</code> to the bot before verifying.
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <Button onClick={() => setState('waiting')}>Try Again</Button>
-            <Button variant="ghost" onClick={handleCancel}>Cancel</Button>
-          </div>
-        </div>
-      )}
+                {/* Step 2 */}
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <StepNum n={2} />
+                  <div>
+                    <p style={{ fontSize: '13px', fontWeight: 500, color: '#e6edf3' }}>
+                      Send{' '}
+                      <code style={{ background: '#21262d', border: '1px solid #30363d', padding: '1px 6px', borderRadius: '4px', fontSize: '12px', color: '#818cf8' }}>/start</code>
+                      {' '}to the bot
+                    </p>
+                    <p style={{ fontSize: '11px', color: '#7d8590', marginTop: '3px' }}>Tap Start or type /start in the chat</p>
+                  </div>
+                </div>
 
-      {/* Toast */}
-      {toast && (
-        <div className="mt-4 px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] text-xs text-[var(--text-muted)]">
-          {toast}
+                {/* Step 3 */}
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <StepNum n={3} />
+                  <p style={{ fontSize: '13px', fontWeight: 500, color: '#e6edf3', paddingTop: '2px' }}>Come back here and click Verify</p>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button style={T.btnPrimary} onClick={() => void handleVerify()}>Verify Connection</button>
+                <button style={T.btnGhost}   onClick={handleCancel}>Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {/* verifying */}
+          {state === 'verifying' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px', color: '#7d8590' }}>
+              <Spinner />
+              Checking if you&apos;ve started the bot…
+            </div>
+          )}
+
+          {/* connected */}
+          {state === 'connected' && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                {/* Avatar */}
+                <div style={{
+                  width: '36px', height: '36px', borderRadius: '50%',
+                  background: '#2aabee', color: 'white',
+                  fontSize: '14px', fontWeight: 700,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  flexShrink: 0,
+                }}>
+                  {avatarLetter}
+                </div>
+
+                {/* Info */}
+                <div style={{ minWidth: 0 }}>
+                  {status?.displayName && (
+                    <p style={{ fontSize: '13px', fontWeight: 600, color: '#e6edf3', marginBottom: '1px' }}>
+                      {status.displayName}
+                    </p>
+                  )}
+                  <p style={{ fontSize: '11px', color: '#7d8590' }}>
+                    {status?.username ? `${status.username} · ` : ''}via {botUsername}
+                  </p>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+                <button
+                  style={{ ...T.btnGhost, opacity: testSending ? 0.6 : 1 }}
+                  onClick={() => void handleTest()}
+                  disabled={testSending}
+                >
+                  {testSending ? 'Sending…' : 'Send Test Message'}
+                </button>
+                <button style={T.btnDanger} onClick={() => void handleDisconnect()}>
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* failed */}
+          {state === 'failed' && (
+            <div>
+              <div style={{
+                padding: '12px 14px', background: 'rgba(248,81,73,0.08)',
+                border: '1px solid rgba(248,81,73,0.2)', borderRadius: '8px',
+                marginBottom: '14px',
+              }}>
+                <p style={{ fontSize: '13px', fontWeight: 500, color: '#f85149', marginBottom: '4px' }}>
+                  Could not verify your account
+                </p>
+                <p style={{ fontSize: '11px', color: 'rgba(248,81,73,0.7)' }}>
+                  Make sure you opened {botUsername} and sent{' '}
+                  <code style={{ background: 'rgba(248,81,73,0.15)', padding: '1px 5px', borderRadius: '3px' }}>/start</code>
+                  {' '}to the bot before verifying.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button style={T.btnPrimary} onClick={() => setState('waiting')}>Try Again</button>
+                <button style={T.btnGhost}   onClick={handleCancel}>Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {/* Toast */}
+          {toast && (
+            <div style={{
+              marginTop: '14px', padding: '8px 12px',
+              background: '#21262d', border: '1px solid #30363d',
+              borderRadius: '6px', fontSize: '11px', color: '#7d8590',
+            }}>
+              {toast}
+            </div>
+          )}
         </div>
-      )}
-    </Card>
+      </div>
+    </>
   );
 }
