@@ -123,8 +123,30 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 // ─── LiveValueRow ─────────────────────────────────────────────────────────────
 
-function LiveValueRow({ ind }: { ind: IndicatorConfig }) {
+function LiveValueRow({
+  ind, seriesMapRef,
+}: {
+  ind: IndicatorConfig;
+  seriesMapRef?: { current: Record<string, any> };
+}) {
   const color = getIndColor(ind);
+
+  let displayValue = '—';
+  const series = seriesMapRef?.current[ind.id];
+  if (series) {
+    try {
+      const data = (series.data() as Array<{ value: number }>);
+      if (data.length > 0) {
+        const last = data[data.length - 1];
+        if (last && typeof last.value === 'number') {
+          displayValue = last.value.toFixed(2);
+        }
+      }
+    } catch {
+      // series may not expose data() in all cases
+    }
+  }
+
   return (
     <div style={{ marginTop: '14px' }}>
       <span style={SL}>Live value</span>
@@ -136,7 +158,9 @@ function LiveValueRow({ ind }: { ind: IndicatorConfig }) {
         <span style={{ fontSize: '11px', color: '#7d8590', fontFamily: 'monospace' }}>
           {getIndLabel(ind)}
         </span>
-        <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'monospace', color }}>—</span>
+        <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'monospace', color }}>
+          {displayValue}
+        </span>
       </div>
     </div>
   );
@@ -158,7 +182,11 @@ function NumInput({ value, min, onChange }: { value: number; min?: number; onCha
 
 // ─── SettingsTab ──────────────────────────────────────────────────────────────
 
-function SettingsTab({ ind, onUpdate }: { ind: IndicatorConfig; onUpdate: (u: IndicatorConfig) => void }) {
+function SettingsTab({ ind, onUpdate, seriesMapRef }: {
+  ind: IndicatorConfig;
+  onUpdate: (u: IndicatorConfig) => void;
+  seriesMapRef?: { current: Record<string, any> };
+}) {
   const color = getIndColor(ind);
   const patch = (key: string, val: unknown) => onUpdate({ ...ind, [key]: val } as IndicatorConfig);
 
@@ -214,20 +242,21 @@ function SettingsTab({ ind, onUpdate }: { ind: IndicatorConfig; onUpdate: (u: In
         </p>
       )}
 
-      <LiveValueRow ind={ind} />
+      <LiveValueRow ind={ind} seriesMapRef={seriesMapRef} />
     </div>
   );
 }
 
 // ─── StyleTab ─────────────────────────────────────────────────────────────────
 
-function StyleTab({ ind, onUpdate, visibility, onToggleVisibility }: {
+function StyleTab({ ind, onUpdate, visibility, onToggleVisibility, seriesMapRef }: {
   ind:                IndicatorConfig;
   onUpdate:           (u: IndicatorConfig) => void;
   visibility:         Record<string, boolean>;
   onToggleVisibility: (id: string) => void;
+  seriesMapRef?:      { current: Record<string, any> };
 }) {
-  const [lineWidth, setLineWidth] = useState(1);
+  const [lineWidth, setLineWidth] = useState((ind as { lineWidth?: number }).lineWidth ?? 1);
   const hasColor  = ind.type === 'ema' || ind.type === 'sma' || ind.type === 'wma';
   const lineColor = getIndColor(ind);
   const isVisible = visibility[ind.id] !== false;
@@ -242,7 +271,12 @@ function StyleTab({ ind, onUpdate, visibility, onToggleVisibility }: {
           {STYLE_COLORS.map((c) => (
             <button
               key={c}
-              onClick={() => { if (hasColor) onUpdate({ ...ind, color: c } as IndicatorConfig); }}
+              onClick={() => {
+                if (hasColor) {
+                  onUpdate({ ...ind, color: c } as IndicatorConfig);
+                  seriesMapRef?.current[ind.id]?.applyOptions({ color: c });
+                }
+              }}
               style={{
                 width: '20px', height: '20px', borderRadius: '50%', background: c,
                 border: lineColor === c ? '2px solid #e6edf3' : '2px solid transparent',
@@ -265,7 +299,12 @@ function StyleTab({ ind, onUpdate, visibility, onToggleVisibility }: {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <input
             type="range" min={1} max={4} step={1} value={lineWidth}
-            onChange={(e) => setLineWidth(Number(e.target.value))}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setLineWidth(v);
+              onUpdate({ ...ind, lineWidth: v } as IndicatorConfig);
+              seriesMapRef?.current[ind.id]?.applyOptions({ lineWidth: v });
+            }}
             style={{ flex: 1, accentColor: lineColor, cursor: 'pointer' }}
           />
           <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#e6edf3', minWidth: '12px' }}>
@@ -288,11 +327,12 @@ function StyleTab({ ind, onUpdate, visibility, onToggleVisibility }: {
 
 // ─── EditBody ─────────────────────────────────────────────────────────────────
 
-function EditBody({ ind, onUpdate, visibility, onToggleVisibility }: {
+function EditBody({ ind, onUpdate, visibility, onToggleVisibility, seriesMapRef }: {
   ind:                IndicatorConfig;
   onUpdate:           (u: IndicatorConfig) => void;
   visibility:         Record<string, boolean>;
   onToggleVisibility: (id: string) => void;
+  seriesMapRef?:      { current: Record<string, any> };
 }) {
   const [tab, setTab] = useState<'settings' | 'style'>('settings');
 
@@ -318,8 +358,8 @@ function EditBody({ ind, onUpdate, visibility, onToggleVisibility }: {
     </div>
 
     {tab === 'settings'
-      ? <SettingsTab ind={ind} onUpdate={onUpdate} />
-      : <StyleTab ind={ind} onUpdate={onUpdate} visibility={visibility} onToggleVisibility={onToggleVisibility} />
+      ? <SettingsTab ind={ind} onUpdate={onUpdate} seriesMapRef={seriesMapRef} />
+      : <StyleTab ind={ind} onUpdate={onUpdate} visibility={visibility} onToggleVisibility={onToggleVisibility} seriesMapRef={seriesMapRef} />
     }
   </>);
 }
@@ -452,11 +492,12 @@ export interface IndicatorDrawerProps {
   onAdd:              (type: IndicatorConfig['type']) => void;
   onUpdate:           (updated: IndicatorConfig) => void;
   onToggleVisibility: (id: string) => void;
+  seriesMapRef?:      { current: Record<string, any> };
 }
 
 export function IndicatorDrawer({
   open, mode, activeIndicatorId, indicators, visibility,
-  onClose, onAdd, onUpdate, onToggleVisibility,
+  onClose, onAdd, onUpdate, onToggleVisibility, seriesMapRef,
 }: IndicatorDrawerProps) {
   if (!open) return null;
 
@@ -510,6 +551,7 @@ export function IndicatorDrawer({
           onUpdate={onUpdate}
           visibility={visibility}
           onToggleVisibility={onToggleVisibility}
+          seriesMapRef={seriesMapRef}
         />
       )}
     </div>

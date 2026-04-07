@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import type { CandleBar } from '@/lib/api';
 import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
-import { calcEma, calcRsi, calcBB } from '@/lib/indicators';
+import { calcEma, calcSma, calcWma, calcRsi, calcBB } from '@/lib/indicators';
 
 // Type alias for the saved viewport range (avoids importing the branded Logical type at module level)
 type SavedRange = import('lightweight-charts').LogicalRange | null;
@@ -14,6 +14,8 @@ interface Props {
   timezone?:         string;   // IANA timezone, e.g. 'UTC', 'Asia/Jakarta'
   fitTrigger?:       number;   // increment to call fitContent() without recreating chart
   onCrosshairMove?:  (candle: CandleBar | null) => void;
+  /** Populated with live series refs keyed by indicator id; used by IndicatorDrawer */
+  seriesMapRef?:     { current: Record<string, any> };
 }
 
 type LWTime    = import('lightweight-charts').Time;
@@ -36,21 +38,28 @@ function makeTimeFormatter(timezone: string) {
 function makeTickMarkFormatter(timezone: string) {
   return (time: import('lightweight-charts').UTCTimestamp): string => {
     const d = new Date((time as number) * 1000);
-    // Show date when the tick crosses a day boundary, otherwise just HH:MM
-    const timeStr = new Intl.DateTimeFormat('en-GB', {
+    // Use formatToParts for reliable midnight detection across all timezones
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour:     'numeric',
+      minute:   'numeric',
+      hour12:   false,
+    }).formatToParts(d);
+    const h = parseInt(parts.find((p) => p.type === 'hour')?.value   ?? '99', 10);
+    const m = parseInt(parts.find((p) => p.type === 'minute')?.value ?? '99', 10);
+    if ((h === 0 || h === 24) && m === 0) {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone,
+        month:    'short',
+        day:      'numeric',
+      }).format(d);
+    }
+    return new Intl.DateTimeFormat('en-GB', {
       timeZone: timezone,
       hour:     '2-digit',
       minute:   '2-digit',
       hour12:   false,
     }).format(d);
-    const dateStr = new Intl.DateTimeFormat('en-GB', {
-      timeZone: timezone,
-      month:    'short',
-      day:      'numeric',
-    }).format(d);
-    // If it's midnight (00:00) in the selected timezone, show the date instead
-    if (timeStr === '00:00') return dateStr;
-    return timeStr;
   };
 }
 
@@ -60,6 +69,7 @@ export function CandleChart({
   timezone         = 'UTC',
   fitTrigger       = 0,
   onCrosshairMove,
+  seriesMapRef,
 }: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
   const rsiContainerRef = useRef<HTMLDivElement>(null);
@@ -87,6 +97,9 @@ export function CandleChart({
       const { createChart, ColorType, CrosshairMode, LineStyle } = await import('lightweight-charts');
 
       if (!containerRef.current) return;
+
+      // ── Clear stale series refs ───────────────────────────────────────────
+      if (seriesMapRef) seriesMapRef.current = {};
 
       // ── Detect dataset change (new symbol / timeframe) ────────────────────
       const firstCandleTime = candles[0]?.openTime ?? 0;
@@ -155,13 +168,41 @@ export function CandleChart({
         .map((v, i) => (v !== null ? mapFn(v, i) : null))
         .filter((d): d is { time: LWTime; value: T } => d !== null);
 
+      const storeSeries = (id: string, series: unknown) => {
+        if (seriesMapRef) seriesMapRef.current[id] = series;
+      };
+
       for (const ind of indicators) {
+        const lw = (ind as { lineWidth?: number }).lineWidth ?? 1;
+
         if (ind.type === 'ema') {
           const vals = calcEma(closes, ind.period);
-          chart.addLineSeries({
-            color: ind.color, lineWidth: 1,
+          const s = chart.addLineSeries({
+            color: ind.color, lineWidth: lw as 1,
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
-          }).setData(filterNull(vals, (v, i) => ({ time: times[i]!, value: v })));
+          });
+          s.setData(filterNull(vals, (v, i) => ({ time: times[i]!, value: v })));
+          storeSeries(ind.id, s);
+        }
+
+        if (ind.type === 'sma') {
+          const vals = calcSma(closes, ind.period);
+          const s = chart.addLineSeries({
+            color: ind.color, lineWidth: lw as 1,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          });
+          s.setData(filterNull(vals, (v, i) => ({ time: times[i]!, value: v })));
+          storeSeries(ind.id, s);
+        }
+
+        if (ind.type === 'wma') {
+          const vals = calcWma(closes, ind.period);
+          const s = chart.addLineSeries({
+            color: ind.color, lineWidth: lw as 1,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          });
+          s.setData(filterNull(vals, (v, i) => ({ time: times[i]!, value: v })));
+          storeSeries(ind.id, s);
         }
 
         if (ind.type === 'volume') {
@@ -175,15 +216,18 @@ export function CandleChart({
               color: c.close >= c.open ? '#22c55e44' : '#ef444444',
             })),
           );
+          storeSeries(ind.id, volSeries);
         }
 
         if (ind.type === 'bb') {
           const { upper, middle, lower } = calcBB(closes, ind.period, ind.stdDev);
-          const base = { lineWidth: 1 as const, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
+          const base = { lineWidth: lw as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
           const mk   = (vals: (number | null)[]) => filterNull(vals, (v, i) => ({ time: times[i]!, value: v }));
           chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(upper));
-          chart.addLineSeries({ ...base, color: '#ffffff22' }).setData(mk(middle));
+          const midSeries = chart.addLineSeries({ ...base, color: '#ffffff22' });
+          midSeries.setData(mk(middle));
           chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(lower));
+          storeSeries(ind.id, midSeries);
         }
       }
 
@@ -223,13 +267,15 @@ export function CandleChart({
 
         const rsiChart  = rsiChartRef.current;
         const rsiVals   = calcRsi(closes, rsiInd.period);
+        const rsiLw     = rsiInd.lineWidth ?? 1;
         const rsiSeries = rsiChart.addLineSeries({
-          color: '#a78bfa', lineWidth: 1,
+          color: '#a78bfa', lineWidth: rsiLw as 1,
           priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
         });
         rsiSeries.setData(filterNull(rsiVals, (v, i) => ({ time: times[i]!, value: v })));
         rsiSeries.createPriceLine({ price: 70, color: '#ef444488', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
         rsiSeries.createPriceLine({ price: 30, color: '#22c55e88', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
+        storeSeries(rsiInd.id, rsiSeries);
 
         // ── Sync main ↔ RSI time axes ────────────────────────────────────
         let syncing = false;

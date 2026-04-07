@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { getCandles, type CandleBar } from '@/lib/api';
 import { useIndicators } from '@/contexts/IndicatorContext';
 import { IndicatorDrawer } from '@/components/IndicatorDrawer';
 import type { IndicatorConfig } from '@/lib/indicators';
-import { EMA_COLORS } from '@/lib/indicators';
+import { EMA_COLORS, calcEma, calcSma, calcWma, calcRsi, calcBB, calcATR, calcMACD, calcStoch, calcOBV } from '@/lib/indicators';
 
 // Lazy-load chart — browser-only (no SSR)
 const CandleChart = dynamic(
@@ -180,10 +180,11 @@ function fmtTimezone(label: string): string {
 // ─── IndicatorChip ────────────────────────────────────────────────────────────
 
 function IndicatorChip({
-  label, color, active, onClick, onRemove,
+  label, color, value, active, onClick, onRemove,
 }: {
   label:    string;
   color:    string;
+  value?:   string;
   active?:  boolean;
   onClick?: () => void;
   onRemove: () => void;
@@ -209,6 +210,11 @@ function IndicatorChip({
     >
       <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: color, flexShrink: 0 }} />
       {label}
+      {value && (
+        <span style={{ color: active ? '#00e5c3aa' : '#484f58', marginLeft: '1px' }}>
+          · {value}
+        </span>
+      )}
       {hovered && (
         <button
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
@@ -260,6 +266,7 @@ export default function ChartPage() {
 
   const pickerWrapperRef = useRef<HTMLDivElement>(null);
   const tzWrapperRef     = useRef<HTMLDivElement>(null);
+  const seriesMapRef     = useRef<Record<string, any>>({});
 
   const { indicators, setIndicators, visibility, toggleVisibility } = useIndicators();
 
@@ -267,6 +274,61 @@ export default function ChartPage() {
 
   const lastCandle    = candles[candles.length - 1] ?? null;
   const displayCandle = hoveredCandle ?? lastCandle;
+
+  // ── Live indicator values for chips ─────────────────────────────────────────
+  const indicatorValues = useMemo<Record<string, string>>(() => {
+    if (!candles.length) return {};
+    const closes  = candles.map((c) => c.close);
+    const highs   = candles.map((c) => c.high);
+    const lows    = candles.map((c) => c.low);
+    const volumes = candles.map((c) => c.volume);
+    const result: Record<string, string> = {};
+
+    const lastFmt = (arr: (number | null)[], decimals = 2): string => {
+      const v = arr[arr.length - 1];
+      return v != null ? v.toFixed(decimals) : '';
+    };
+
+    for (const ind of indicators) {
+      switch (ind.type) {
+        case 'ema':    result[ind.id] = lastFmt(calcEma(closes, ind.period));  break;
+        case 'sma':    result[ind.id] = lastFmt(calcSma(closes, ind.period));  break;
+        case 'wma':    result[ind.id] = lastFmt(calcWma(closes, ind.period));  break;
+        case 'rsi':    result[ind.id] = lastFmt(calcRsi(closes, ind.period), 1); break;
+        case 'bb': {
+          const { middle } = calcBB(closes, ind.period, ind.stdDev);
+          result[ind.id] = lastFmt(middle);
+          break;
+        }
+        case 'macd': {
+          const { macd } = calcMACD(closes, ind.fast, ind.slow, ind.signal);
+          result[ind.id] = lastFmt(macd, 4);
+          break;
+        }
+        case 'stoch': {
+          const { k } = calcStoch(highs, lows, closes, ind.kPeriod, ind.dPeriod);
+          result[ind.id] = lastFmt(k, 1);
+          break;
+        }
+        case 'atr': {
+          const atr = calcATR(highs, lows, closes, ind.period);
+          result[ind.id] = lastFmt(atr);
+          break;
+        }
+        case 'obv': {
+          const obv = calcOBV(closes, volumes);
+          const last = obv[obv.length - 1] ?? 0;
+          result[ind.id] = (last < 0 ? '-' : '') + fmtVol(Math.abs(last));
+          break;
+        }
+        case 'volume': {
+          result[ind.id] = fmtVol(volumes[volumes.length - 1] ?? 0);
+          break;
+        }
+      }
+    }
+    return result;
+  }, [candles, indicators]);
 
   // Close asset picker on outside click / Escape
   useEffect(() => {
@@ -574,6 +636,7 @@ export default function ChartPage() {
             key={ind.id}
             label={formatLabel(ind)}
             color={formatColor(ind)}
+            value={indicatorValues[ind.id]}
             active={activeIndicatorId === ind.id && drawerOpen}
             onClick={() => handleChipClick(ind.id)}
             onRemove={() => {
@@ -640,6 +703,7 @@ export default function ChartPage() {
               timezone={timezone}
               fitTrigger={fitTrigger}
               onCrosshairMove={setHoveredCandle}
+              seriesMapRef={seriesMapRef}
             />
           )}
 
@@ -661,6 +725,7 @@ export default function ChartPage() {
           onAdd={handleDrawerAdd}
           onUpdate={handleDrawerUpdate}
           onToggleVisibility={toggleVisibility}
+          seriesMapRef={seriesMapRef}
         />
       </div>
     </div>
