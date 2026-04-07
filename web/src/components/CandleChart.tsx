@@ -8,14 +8,19 @@ import { calcEma, calcSma, calcWma, calcRsi, calcBB } from '@/lib/indicators';
 // Type alias for the saved viewport range (avoids importing the branded Logical type at module level)
 type SavedRange = import('lightweight-charts').LogicalRange | null;
 
+type CrosshairChangeData = {
+  ohlcv: { open: number; high: number; low: number; close: number; volume: number };
+  values: Record<string, number>;
+} | null;
+
 interface Props {
-  candles:           CandleBar[];
-  indicators:        ActiveIndicators;
-  timezone?:         string;   // IANA timezone, e.g. 'UTC', 'Asia/Jakarta'
-  fitTrigger?:       number;   // increment to call fitContent() without recreating chart
-  onCrosshairMove?:  (candle: CandleBar | null) => void;
+  candles:            CandleBar[];
+  indicators:         ActiveIndicators;
+  timezone?:          string;
+  fitTrigger?:        number;
+  onCrosshairChange?: (data: CrosshairChangeData) => void;
   /** Populated with live series refs keyed by indicator id; used by IndicatorDrawer */
-  seriesMapRef?:     { current: Record<string, any> };
+  seriesMapRef?:      { current: Record<string, any> };
 }
 
 type LWTime    = import('lightweight-charts').Time;
@@ -66,9 +71,9 @@ function makeTickMarkFormatter(timezone: string) {
 export function CandleChart({
   candles,
   indicators,
-  timezone         = 'UTC',
-  fitTrigger       = 0,
-  onCrosshairMove,
+  timezone          = 'UTC',
+  fitTrigger        = 0,
+  onCrosshairChange,
   seriesMapRef,
 }: Props) {
   const containerRef    = useRef<HTMLDivElement>(null);
@@ -77,8 +82,8 @@ export function CandleChart({
   const rsiChartRef     = useRef<IChartApi | undefined>(undefined);
 
   // Keep callback ref fresh — avoids stale closures inside the chart subscription
-  const crosshairCbRef = useRef(onCrosshairMove);
-  crosshairCbRef.current = onCrosshairMove;
+  const crosshairChangeCbRef = useRef(onCrosshairChange);
+  crosshairChangeCbRef.current = onCrosshairChange;
 
   // Saved viewport range — restored after chart recreation so panning/zooming survives indicator changes
   const savedRangeRef   = useRef<SavedRange>(null);
@@ -223,23 +228,46 @@ export function CandleChart({
           const { upper, middle, lower } = calcBB(closes, ind.period, ind.stdDev);
           const base = { lineWidth: lw as 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
           const mk   = (vals: (number | null)[]) => filterNull(vals, (v, i) => ({ time: times[i]!, value: v }));
-          chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(upper));
+          const upperSeries = chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed });
+          upperSeries.setData(mk(upper));
           const midSeries = chart.addLineSeries({ ...base, color: '#ffffff22' });
           midSeries.setData(mk(middle));
-          chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed }).setData(mk(lower));
+          const lowerSeries = chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed });
+          lowerSeries.setData(mk(lower));
           storeSeries(ind.id, midSeries);
+          storeSeries(`${ind.id}-upper`, upperSeries);
+          storeSeries(`${ind.id}-lower`, lowerSeries);
         }
       }
 
-      // ── Crosshair move → lift hovered candle to parent ────────────────────
+      // ── Crosshair move → emit OHLCV + indicator values to parent ────────
       chart.subscribeCrosshairMove((param) => {
         if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
-          crosshairCbRef.current?.(null);
+          crosshairChangeCbRef.current?.(null);
           return;
         }
         const timeS  = param.time as number;
-        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS) ?? null;
-        crosshairCbRef.current?.(candle);
+        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
+        if (!candle) return;
+
+        // Build values map from all stored series refs
+        const values: Record<string, number> = {};
+        if (seriesMapRef) {
+          for (const [key, series] of Object.entries(seriesMapRef.current)) {
+            if (!series) continue;
+            try {
+              const point = (param.seriesData as Map<unknown, { value?: number }>).get(series);
+              if (point !== undefined && point !== null && typeof point.value === 'number') {
+                values[key] = point.value;
+              }
+            } catch { /* ignore */ }
+          }
+        }
+
+        crosshairChangeCbRef.current?.({
+          ohlcv: { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume },
+          values,
+        });
       });
 
       // ── RSI sub-pane ──────────────────────────────────────────────────────

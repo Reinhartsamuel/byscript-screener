@@ -180,11 +180,12 @@ function fmtTimezone(label: string): string {
 // ─── IndicatorChip ────────────────────────────────────────────────────────────
 
 function IndicatorChip({
-  label, color, value, active, onClick, onRemove,
+  label, color, value, valueId, active, onClick, onRemove,
 }: {
   label:    string;
   color:    string;
   value?:   string;
+  valueId?: string;
   active?:  boolean;
   onClick?: () => void;
   onRemove: () => void;
@@ -210,11 +211,9 @@ function IndicatorChip({
     >
       <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: color, flexShrink: 0 }} />
       {label}
-      {value && (
-        <span style={{ color: active ? '#00e5c3aa' : '#484f58', marginLeft: '1px' }}>
-          · {value}
-        </span>
-      )}
+      <span id={valueId} style={{ color: active ? '#00e5c3aa' : '#484f58', marginLeft: '1px' }}>
+        {value ? `· ${value}` : ''}
+      </span>
       {hovered && (
         <button
           onClick={(e) => { e.stopPropagation(); onRemove(); }}
@@ -256,7 +255,6 @@ export default function ChartPage() {
     return TIMEZONES.find((tz) => tz.value === browserTz)?.value ?? 'UTC';
   });
   const [fitTrigger,    setFitTrigger]    = useState(0);
-  const [hoveredCandle, setHoveredCandle] = useState<CandleBar | null>(null);
   const [tzOpen,        setTzOpen]        = useState(false);
 
   // Drawer state
@@ -272,8 +270,7 @@ export default function ChartPage() {
 
   const visibleIndicators = indicators.filter((i) => visibility[i.id] !== false);
 
-  const lastCandle    = candles[candles.length - 1] ?? null;
-  const displayCandle = hoveredCandle ?? lastCandle;
+  const lastCandle = candles[candles.length - 1] ?? null;
 
   // ── Live indicator values for chips ─────────────────────────────────────────
   const indicatorValues = useMemo<Record<string, string>>(() => {
@@ -296,18 +293,23 @@ export default function ChartPage() {
         case 'wma':    result[ind.id] = lastFmt(calcWma(closes, ind.period));  break;
         case 'rsi':    result[ind.id] = lastFmt(calcRsi(closes, ind.period), 1); break;
         case 'bb': {
-          const { middle } = calcBB(closes, ind.period, ind.stdDev);
-          result[ind.id] = lastFmt(middle);
+          const { upper, middle, lower } = calcBB(closes, ind.period, ind.stdDev);
+          result[ind.id]                  = lastFmt(middle);
+          result[`${ind.id}-upper`]       = lastFmt(upper);
+          result[`${ind.id}-lower`]       = lastFmt(lower);
           break;
         }
         case 'macd': {
-          const { macd } = calcMACD(closes, ind.fast, ind.slow, ind.signal);
-          result[ind.id] = lastFmt(macd, 4);
+          const { macd, signal, histogram } = calcMACD(closes, ind.fast, ind.slow, ind.signal);
+          result[ind.id]               = lastFmt(macd, 4);
+          result[`${ind.id}-signal`]   = lastFmt(signal, 4);
+          result[`${ind.id}-hist`]     = lastFmt(histogram, 4);
           break;
         }
         case 'stoch': {
-          const { k } = calcStoch(highs, lows, closes, ind.kPeriod, ind.dPeriod);
-          result[ind.id] = lastFmt(k, 1);
+          const { k, d } = calcStoch(highs, lows, closes, ind.kPeriod, ind.dPeriod);
+          result[ind.id]        = lastFmt(k, 1);
+          result[`${ind.id}-d`] = lastFmt(d, 1);
           break;
         }
         case 'atr': {
@@ -411,6 +413,175 @@ export default function ChartPage() {
     setActiveIndicatorId(null);
   };
 
+  // ── Crosshair DOM updates (direct mutation for performance) ─────────────────
+
+  type CrosshairData = {
+    ohlcv: { open: number; high: number; low: number; close: number; volume: number };
+    values: Record<string, number>;
+  } | null;
+
+  const crosshairChangeCbRef = useRef<((data: CrosshairData) => void) | undefined>(undefined);
+
+  const handleCrosshairChange = useCallback((data: CrosshairData) => {
+    // OHLCV source: hovered bar or last candle on revert
+    const ohlcv = data?.ohlcv ?? (candles.length > 0
+      ? (() => { const c = candles[candles.length - 1]!; return { open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }; })()
+      : null);
+    if (!ohlcv) return;
+
+    const isUp     = ohlcv.close >= ohlcv.open;
+    const valColor = isUp ? '#3fb950' : '#f85149';
+
+    const setEl = (id: string, text: string, color?: string, bg?: string, border?: string) => {
+      const el = document.getElementById(id) as HTMLElement | null;
+      if (!el) return;
+      el.textContent = text;
+      if (color  !== undefined) el.style.color           = color;
+      if (bg     !== undefined) el.style.backgroundColor = bg;
+      if (border !== undefined) el.style.borderColor     = border;
+    };
+
+    setEl('chart-ohlcv-o', fmt(ohlcv.open),        valColor);
+    setEl('chart-ohlcv-h', fmt(ohlcv.high),        valColor);
+    setEl('chart-ohlcv-l', fmt(ohlcv.low),         valColor);
+    setEl('chart-ohlcv-c', fmt(ohlcv.close),       valColor);
+    setEl('chart-ohlcv-v', fmtVol(ohlcv.volume),   '#7d8590');
+
+    const change    = ohlcv.close - ohlcv.open;
+    const changePct = ohlcv.open !== 0 ? (change / ohlcv.open) * 100 : 0;
+    const sign      = change >= 0 ? '+' : '';
+    setEl(
+      'chart-ohlcv-badge',
+      `${sign}${fmt(change)} (${sign}${changePct.toFixed(2)}%)`,
+      valColor, isUp ? '#1a2e1a' : '#2e1a1a', valColor,
+    );
+
+    // Helper: get value from param.values map, or read series last point on revert
+    const isRevert = data === null;
+    const vals     = data?.values ?? {};
+
+    const getVal = (key: string): number | undefined => {
+      if (!isRevert) return vals[key];
+      const series = seriesMapRef.current[key];
+      if (!series) return undefined;
+      try {
+        const d = (series.data() as Array<{ value: number }>);
+        const last = d[d.length - 1];
+        return (last && typeof last.value === 'number') ? last.value : undefined;
+      } catch { return undefined; }
+    };
+
+    for (const ind of indicators) {
+      const chipEl      = document.getElementById(`chart-chip-val-${ind.id}`) as HTMLElement | null;
+      const drawerActive = drawerOpen && activeIndicatorId === ind.id;
+
+      const setDrawer = (key: string, text: string, color?: string) => {
+        const el = document.getElementById(`chart-drawer-val-${key}`) as HTMLElement | null;
+        if (!el) return;
+        el.textContent = text;
+        if (color !== undefined) el.style.color = color;
+      };
+
+      switch (ind.type) {
+        case 'ema': case 'sma': case 'wma': {
+          const v = getVal(ind.id);
+          if (v === undefined && !isRevert) break;
+          const text = v !== undefined
+            ? v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : (indicatorValues[ind.id] ?? '');
+          if (chipEl) chipEl.textContent = text ? `· ${text}` : '';
+          if (drawerActive) setDrawer(ind.id, text || '—');
+          break;
+        }
+        case 'rsi': {
+          const v = getVal(ind.id);
+          if (v === undefined && !isRevert) break;
+          const text = v !== undefined ? v.toFixed(2) : (indicatorValues[ind.id] ?? '');
+          if (chipEl) chipEl.textContent = text ? `· ${text}` : '';
+          if (drawerActive) setDrawer(ind.id, text || '—');
+          break;
+        }
+        case 'atr': {
+          const v = getVal(ind.id);
+          if (v === undefined && !isRevert) break;
+          const text = v !== undefined ? v.toFixed(2) : (indicatorValues[ind.id] ?? '');
+          if (chipEl) chipEl.textContent = text ? `· ${text}` : '';
+          if (drawerActive) setDrawer(ind.id, text || '—');
+          break;
+        }
+        case 'bb': {
+          const mid   = getVal(ind.id);
+          const upper = getVal(`${ind.id}-upper`);
+          const lower = getVal(`${ind.id}-lower`);
+          if (mid === undefined && upper === undefined && lower === undefined && !isRevert) break;
+          const fBB = (v: number | undefined, fallbackKey: string) =>
+            v !== undefined
+              ? v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+              : (indicatorValues[fallbackKey] ?? '');
+          const parts = [
+            fBB(upper, `${ind.id}-upper`),
+            fBB(mid,   ind.id),
+            fBB(lower, `${ind.id}-lower`),
+          ].filter(Boolean);
+          if (chipEl) chipEl.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+          if (drawerActive) {
+            setDrawer(`${ind.id}-upper`,  fBB(upper, `${ind.id}-upper`)  || '—');
+            setDrawer(`${ind.id}-middle`, fBB(mid,   ind.id)             || '—');
+            setDrawer(`${ind.id}-lower`,  fBB(lower, `${ind.id}-lower`)  || '—');
+          }
+          break;
+        }
+        case 'macd': {
+          const macdV = getVal(ind.id);
+          const sigV  = getVal(`${ind.id}-signal`);
+          const histV = getVal(`${ind.id}-hist`);
+          if (macdV === undefined && !isRevert) break;
+          const fM = (v: number | undefined, fbKey: string) =>
+            v !== undefined ? (v >= 0 ? '+' : '') + v.toFixed(2) : (indicatorValues[fbKey] ?? '');
+          const parts = [fM(macdV, ind.id), fM(sigV, `${ind.id}-signal`), fM(histV, `${ind.id}-hist`)].filter(Boolean);
+          if (chipEl) chipEl.textContent = parts.length ? `· ${parts.join('  ')}` : '';
+          if (drawerActive) {
+            setDrawer(ind.id,               fM(macdV, ind.id)                  || '—');
+            setDrawer(`${ind.id}-signal`,   fM(sigV,  `${ind.id}-signal`)      || '—');
+            const histEl = document.getElementById(`chart-drawer-val-${ind.id}-hist`) as HTMLElement | null;
+            if (histEl) {
+              histEl.textContent = histV !== undefined ? fM(histV, `${ind.id}-hist`) : '—';
+              if (histV !== undefined) histEl.style.color = histV >= 0 ? '#3fb950' : '#f85149';
+            }
+          }
+          break;
+        }
+        case 'stoch': {
+          const kV = getVal(ind.id);
+          const dV = getVal(`${ind.id}-d`);
+          if (kV === undefined && !isRevert) break;
+          const fS = (v: number | undefined, fbKey: string) =>
+            v !== undefined ? v.toFixed(2) : (indicatorValues[fbKey] ?? '');
+          const parts = [fS(kV, ind.id), fS(dV, `${ind.id}-d`)].filter(Boolean);
+          if (chipEl) chipEl.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+          if (drawerActive) {
+            setDrawer(ind.id,        fS(kV, ind.id)        || '—');
+            setDrawer(`${ind.id}-d`, fS(dV, `${ind.id}-d`) || '—');
+          }
+          break;
+        }
+        case 'obv': case 'volume': {
+          const v = getVal(ind.id);
+          if (v === undefined && !isRevert) break;
+          const text = v !== undefined
+            ? (v < 0 ? '-' : '') + fmtVol(Math.abs(v))
+            : (indicatorValues[ind.id] ?? '');
+          if (chipEl) chipEl.textContent = text ? `· ${text}` : '';
+          if (drawerActive) setDrawer(ind.id, text || '—');
+          break;
+        }
+      }
+    }
+  }, [candles, indicators, indicatorValues, drawerOpen, activeIndicatorId]);
+
+  // Keep ref fresh so CandleChart's internal ref always calls the latest version
+  crosshairChangeCbRef.current = handleCrosshairChange;
+
   // ── Derived ──────────────────────────────────────────────────────────────────
 
   const activePair = PAIRS.find((p) => p.symbol === symbol);
@@ -506,24 +677,25 @@ export default function ChartPage() {
         <div style={{ width: '1px', height: '20px', background: '#21262d', flexShrink: 0 }} />
 
         {/* 4. OHLCV row */}
-        {displayCandle && (() => {
-          const { open, high, low, close, volume } = displayCandle;
+        {lastCandle && (() => {
+          const { open, high, low, close, volume } = lastCandle;
           const change    = close - open;
           const changePct = open !== 0 ? (change / open) * 100 : 0;
           const isUp      = close >= open;
           const sign      = isUp ? '+' : '';
+          const valColor  = isUp ? '#3fb950' : '#f85149';
           return (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'monospace', fontSize: '12px' }}>
-              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>O </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(open)}</span></span>
-              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>H </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(high)}</span></span>
-              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>L </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(low)}</span></span>
-              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>C </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(close)}</span></span>
-              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>V </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmtVol(volume)}</span></span>
-              <span style={{
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>O </span><span id="chart-ohlcv-o" style={{ color: valColor, fontWeight: 500 }}>{fmt(open)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>H </span><span id="chart-ohlcv-h" style={{ color: valColor, fontWeight: 500 }}>{fmt(high)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>L </span><span id="chart-ohlcv-l" style={{ color: valColor, fontWeight: 500 }}>{fmt(low)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>C </span><span id="chart-ohlcv-c" style={{ color: valColor, fontWeight: 500 }}>{fmt(close)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>V </span><span id="chart-ohlcv-v" style={{ color: '#7d8590', fontWeight: 500 }}>{fmtVol(volume)}</span></span>
+              <span id="chart-ohlcv-badge" style={{
                 background: isUp ? '#1a2e1a' : '#2e1a1a',
-                border: `1px solid ${isUp ? '#3fb950' : '#f85149'}`,
+                border: `1px solid ${valColor}`,
                 borderRadius: '4px', padding: '2px 7px',
-                fontSize: '11px', fontWeight: 600, color: isUp ? '#3fb950' : '#f85149',
+                fontSize: '11px', fontWeight: 600, color: valColor,
               }}>
                 {sign}{fmt(change)} ({sign}{changePct.toFixed(2)}%)
               </span>
@@ -637,6 +809,7 @@ export default function ChartPage() {
             label={formatLabel(ind)}
             color={formatColor(ind)}
             value={indicatorValues[ind.id]}
+            valueId={`chart-chip-val-${ind.id}`}
             active={activeIndicatorId === ind.id && drawerOpen}
             onClick={() => handleChipClick(ind.id)}
             onRemove={() => {
@@ -702,7 +875,7 @@ export default function ChartPage() {
               indicators={visibleIndicators}
               timezone={timezone}
               fitTrigger={fitTrigger}
-              onCrosshairMove={setHoveredCandle}
+              onCrosshairChange={handleCrosshairChange}
               seriesMapRef={seriesMapRef}
             />
           )}

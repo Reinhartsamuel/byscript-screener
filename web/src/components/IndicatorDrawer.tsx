@@ -131,36 +131,61 @@ function LiveValueRow({
 }) {
   const color = getIndColor(ind);
 
-  let displayValue = '—';
-  const series = seriesMapRef?.current[ind.id];
-  if (series) {
+  const readLastVal = (key: string): string => {
+    const series = seriesMapRef?.current[key];
+    if (!series) return '—';
     try {
       const data = (series.data() as Array<{ value: number }>);
-      if (data.length > 0) {
-        const last = data[data.length - 1];
-        if (last && typeof last.value === 'number') {
-          displayValue = last.value.toFixed(2);
-        }
-      }
-    } catch {
-      // series may not expose data() in all cases
-    }
+      const last  = data[data.length - 1];
+      if (last && typeof last.value === 'number') return last.value.toFixed(2);
+    } catch { /* ignore */ }
+    return '—';
+  };
+
+  type RowDef = { label: string; domId: string; val: string };
+  let rows: RowDef[];
+
+  switch (ind.type) {
+    case 'bb':
+      rows = [
+        { label: 'Upper', domId: `chart-drawer-val-${ind.id}-upper`,  val: readLastVal(`${ind.id}-upper`) },
+        { label: 'Mid',   domId: `chart-drawer-val-${ind.id}-middle`, val: readLastVal(ind.id) },
+        { label: 'Lower', domId: `chart-drawer-val-${ind.id}-lower`,  val: readLastVal(`${ind.id}-lower`) },
+      ];
+      break;
+    case 'macd':
+      rows = [
+        { label: 'MACD',   domId: `chart-drawer-val-${ind.id}`,        val: '—' },
+        { label: 'Signal', domId: `chart-drawer-val-${ind.id}-signal`, val: '—' },
+        { label: 'Hist',   domId: `chart-drawer-val-${ind.id}-hist`,   val: '—' },
+      ];
+      break;
+    case 'stoch':
+      rows = [
+        { label: 'K', domId: `chart-drawer-val-${ind.id}`,   val: readLastVal(ind.id) },
+        { label: 'D', domId: `chart-drawer-val-${ind.id}-d`, val: readLastVal(`${ind.id}-d`) },
+      ];
+      break;
+    default:
+      rows = [{ label: getIndLabel(ind), domId: `chart-drawer-val-${ind.id}`, val: readLastVal(ind.id) }];
   }
 
   return (
     <div style={{ marginTop: '14px' }}>
       <span style={SL}>Live value</span>
-      <div style={{
-        background: '#0d1117', border: '1px solid #21262d',
-        borderRadius: '6px', padding: '8px',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      }}>
-        <span style={{ fontSize: '11px', color: '#7d8590', fontFamily: 'monospace' }}>
-          {getIndLabel(ind)}
-        </span>
-        <span style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'monospace', color }}>
-          {displayValue}
-        </span>
+      <div style={{ background: '#0d1117', border: '1px solid #21262d', borderRadius: '6px', overflow: 'hidden' }}>
+        {rows.map((row, i) => (
+          <div key={row.label} style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '6px 8px',
+            borderTop: i > 0 ? '1px solid #161b22' : 'none',
+          }}>
+            <span style={{ fontSize: '11px', color: '#7d8590', fontFamily: 'monospace' }}>{row.label}</span>
+            <span id={row.domId} style={{ fontSize: '12px', fontWeight: 600, fontFamily: 'monospace', color }}>
+              {row.val}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );
