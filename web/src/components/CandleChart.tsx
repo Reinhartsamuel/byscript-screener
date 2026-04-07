@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CandleBar } from '@/lib/api';
 import type { ActiveIndicators, IndicatorConfig } from '@/lib/indicators';
-import { calcEma, calcSma, calcWma, calcRsi, calcBB } from '@/lib/indicators';
+import { calcEma, calcSma, calcWma, calcRsi, calcBB, calcMACD, calcStoch, calcATR } from '@/lib/indicators';
 
 // Type alias for the saved viewport range (avoids importing the branded Logical type at module level)
 type SavedRange = import('lightweight-charts').LogicalRange | null;
@@ -43,7 +43,6 @@ function makeTimeFormatter(timezone: string) {
 function makeTickMarkFormatter(timezone: string) {
   return (time: import('lightweight-charts').UTCTimestamp): string => {
     const d = new Date((time as number) * 1000);
-    // Use formatToParts for reliable midnight detection across all timezones
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: timezone,
       hour:     'numeric',
@@ -76,23 +75,59 @@ export function CandleChart({
   onCrosshairChange,
   seriesMapRef,
 }: Props) {
-  const containerRef    = useRef<HTMLDivElement>(null);
-  const rsiContainerRef = useRef<HTMLDivElement>(null);
-  const chartRef        = useRef<IChartApi | undefined>(undefined);
-  const rsiChartRef     = useRef<IChartApi | undefined>(undefined);
+  // ── Container and chart refs ────────────────────────────────────────────────
+  const containerRef      = useRef<HTMLDivElement>(null);
+  const rsiContainerRef   = useRef<HTMLDivElement>(null);
+  const macdContainerRef  = useRef<HTMLDivElement>(null);
+  const stochContainerRef = useRef<HTMLDivElement>(null);
+  const atrContainerRef   = useRef<HTMLDivElement>(null);
+
+  const chartRef      = useRef<IChartApi | undefined>(undefined);
+  const rsiChartRef   = useRef<IChartApi | undefined>(undefined);
+  const macdChartRef  = useRef<IChartApi | undefined>(undefined);
+  const stochChartRef = useRef<IChartApi | undefined>(undefined);
+  const atrChartRef   = useRef<IChartApi | undefined>(undefined);
 
   // Keep callback ref fresh — avoids stale closures inside the chart subscription
   const crosshairChangeCbRef = useRef(onCrosshairChange);
   crosshairChangeCbRef.current = onCrosshairChange;
 
-  // Saved viewport range — restored after chart recreation so panning/zooming survives indicator changes
-  const savedRangeRef   = useRef<SavedRange>(null);
+  // Saved viewport range — restored after chart recreation
+  const savedRangeRef    = useRef<SavedRange>(null);
   // Key of the last rendered candle dataset — detect symbol / timeframe switches
   const lastCandleKeyRef = useRef<number>(0);
-  // Last valid OHLCV — shared between main chart and sub-pane crosshair callbacks
-  const lastOhlcvRef = useRef<{ open: number; high: number; low: number; close: number; volume: number } | null>(null);
+  // Last valid OHLCV — shared between all crosshair callbacks
+  const lastOhlcvRef = useRef<{
+    open: number; high: number; low: number; close: number; volume: number;
+  } | null>(null);
 
-  const rsiActive = indicators.some((i) => i.type === 'rsi');
+  // ── Active oscillator flags ─────────────────────────────────────────────────
+  const rsiActive   = indicators.some((i) => i.type === 'rsi');
+  const macdActive  = indicators.some((i) => i.type === 'macd');
+  const stochActive = indicators.some((i) => i.type === 'stoch');
+  const atrActive   = indicators.some((i) => i.type === 'atr');
+
+  // ── Resizable pane heights ──────────────────────────────────────────────────
+  const [paneHeights, setPaneHeights] = useState({
+    rsi: 80, macd: 80, stoch: 80, atr: 80,
+  });
+
+  const startResize = (pane: keyof typeof paneHeights) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = paneHeights[pane];
+    const onMove = (ev: MouseEvent) => {
+      const delta = startY - ev.clientY; // drag up = larger pane
+      const newH  = Math.max(80, Math.min(300, startH + delta));
+      setPaneHeights((prev) => ({ ...prev, [pane]: newH }));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup',   onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup',   onUp);
+  };
 
   // ── Main effect: create / destroy chart on data or indicator change ──────────
   useEffect(() => {
@@ -105,18 +140,58 @@ export function CandleChart({
 
       if (!containerRef.current) return;
 
-      // ── Clear stale series refs ───────────────────────────────────────────
+      // ── Clear stale series refs ─────────────────────────────────────────────
       if (seriesMapRef) seriesMapRef.current = {};
 
-      // ── Detect dataset change (new symbol / timeframe) ────────────────────
+      // ── Detect dataset change (new symbol / timeframe) ──────────────────────
       const firstCandleTime = candles[0]?.openTime ?? 0;
       const isNewDataset    = firstCandleTime !== lastCandleKeyRef.current;
       if (isNewDataset) {
         lastCandleKeyRef.current = firstCandleTime;
-        savedRangeRef.current    = null; // discard stale viewport from previous dataset
+        savedRangeRef.current    = null;
       }
 
-      // ── Create chart ──────────────────────────────────────────────────────
+      // ── Shared sub-chart factory ─────────────────────────────────────────────
+      const createSubChart = (container: HTMLDivElement) => createChart(container, {
+        layout: {
+          background: { type: ColorType.Solid, color: '#0d0d14' },
+          textColor: '#94a3b8', fontSize: 10,
+        },
+        grid: {
+          vertLines: { color: '#1a1a2e', style: LineStyle.Solid },
+          horzLines: { color: '#1a1a2e', style: LineStyle.Solid },
+        },
+        crosshair: { mode: CrosshairMode.Normal },
+        timeScale: {
+          timeVisible: true, secondsVisible: false,
+          borderColor: '#1e293b', visible: false,
+        },
+        rightPriceScale: {
+          borderColor: '#1e293b',
+          scaleMargins: { top: 0.1, bottom: 0.1 },
+        },
+        localization: { timeFormatter: makeTimeFormatter(timezone) },
+        width:  container.clientWidth,
+        height: container.clientHeight,
+      });
+
+      // ── Binary-search helper: value of a series at a specific timestamp ──────
+      function getSeriesValueAtTime(series: any, time: number): number | undefined {
+        try {
+          const data = series.data() as Array<{ time: number; value: number }>;
+          if (!data?.length) return undefined;
+          let lo = 0, hi = data.length - 1;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (data[mid]!.time === time)  return data[mid]!.value;
+            if (data[mid]!.time < time)    lo = mid + 1;
+            else                           hi = mid - 1;
+          }
+          return undefined;
+        } catch { return undefined; }
+      }
+
+      // ── Create main chart ────────────────────────────────────────────────────
       chartRef.current = createChart(containerRef.current, {
         layout: {
           background: { type: ColorType.Solid, color: '#0d0d14' },
@@ -142,7 +217,7 @@ export function CandleChart({
 
       const chart = chartRef.current;
 
-      // ── Candlestick series ────────────────────────────────────────────────
+      // ── Candlestick series ───────────────────────────────────────────────────
       const candleSeries = chart.addCandlestickSeries({
         upColor:         '#22c55e',
         downColor:       '#ef4444',
@@ -152,7 +227,10 @@ export function CandleChart({
         wickDownColor:   '#ef4444',
       });
 
-      const times = candles.map((c) => Math.floor(c.openTime / 1000) as LWTime);
+      const times  = candles.map((c) => Math.floor(c.openTime / 1000) as LWTime);
+      const closes = candles.map((c) => c.close);
+      const highs  = candles.map((c) => c.high);
+      const lows   = candles.map((c) => c.low);
 
       console.log('setting chart data:', candles.length, 'bars, first:', times[0], 'last:', times[times.length - 1]);
       candleSeries.setData(
@@ -165,9 +243,7 @@ export function CandleChart({
         })),
       );
 
-      // ── Overlay indicators ────────────────────────────────────────────────
-      const closes = candles.map((c) => c.close);
-
+      // ── Helpers ──────────────────────────────────────────────────────────────
       const filterNull = <T,>(
         arr: (T | null)[],
         mapFn: (v: T, i: number) => { time: LWTime; value: T },
@@ -179,6 +255,10 @@ export function CandleChart({
         if (seriesMapRef) seriesMapRef.current[id] = series;
       };
 
+      // Store candleSeries for crosshair sync from sub-panes → main chart
+      storeSeries('candleSeries', candleSeries);
+
+      // ── Overlay indicators ───────────────────────────────────────────────────
       for (const ind of indicators) {
         const lw = (ind as { lineWidth?: number }).lineWidth ?? 1;
 
@@ -219,7 +299,8 @@ export function CandleChart({
           volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
           volSeries.setData(
             candles.map((c, i) => ({
-              time: times[i]!, value: c.volume,
+              time:  times[i]!,
+              value: c.volume,
               color: c.close >= c.open ? '#22c55e44' : '#ef444444',
             })),
           );
@@ -236,75 +317,29 @@ export function CandleChart({
           midSeries.setData(mk(middle));
           const lowerSeries = chart.addLineSeries({ ...base, color: '#f59e0b80', lineStyle: LineStyle.Dashed });
           lowerSeries.setData(mk(lower));
-          storeSeries(ind.id, midSeries);
+          storeSeries(ind.id,            midSeries);
           storeSeries(`${ind.id}-upper`, upperSeries);
           storeSeries(`${ind.id}-lower`, lowerSeries);
         }
       }
 
-      // ── Crosshair sync guard (prevents feedback loops between panes) ────
-      let crosshairSyncing = false;
-
-      // Helper: build values Record from a seriesData Map
-      const buildValues = (seriesData: Map<unknown, { value?: number }>) => {
-        const values: Record<string, number> = {};
-        if (seriesMapRef) {
-          for (const [key, series] of Object.entries(seriesMapRef.current)) {
-            if (!series) continue;
-            try {
-              const point = seriesData.get(series);
-              if (point !== undefined && point !== null && typeof point.value === 'number') {
-                values[key] = point.value;
-              }
-            } catch { /* ignore */ }
-          }
-        }
-        return values;
-      };
-
-      // ── Main chart crosshair ──────────────────────────────────────────────
-      chart.subscribeCrosshairMove((param) => {
-        if (crosshairSyncing) return;
-        if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
-          crosshairChangeCbRef.current?.(null);
-          crosshairSyncing = true;
-          rsiChartRef.current?.clearCrosshairPosition();
-          crosshairSyncing = false;
-          return;
-        }
-        const timeS  = param.time as number;
-        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
-        if (!candle) return;
-
-        const values = buildValues(param.seriesData as Map<unknown, { value?: number }>);
-        const ohlcv  = { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume };
-        lastOhlcvRef.current = ohlcv;
-        crosshairChangeCbRef.current?.({ ohlcv, values });
-      });
-
-      // ── RSI sub-pane ──────────────────────────────────────────────────────
+      // ── Find oscillator indicator configs (used for sub-panes + subscriptions) ─
       const rsiInd = indicators.find(
         (i): i is Extract<IndicatorConfig, { type: 'rsi' }> => i.type === 'rsi',
       );
+      const macdInd = indicators.find(
+        (i): i is Extract<IndicatorConfig, { type: 'macd' }> => i.type === 'macd',
+      );
+      const stochInd = indicators.find(
+        (i): i is Extract<IndicatorConfig, { type: 'stoch' }> => i.type === 'stoch',
+      );
+      const atrInd = indicators.find(
+        (i): i is Extract<IndicatorConfig, { type: 'atr' }> => i.type === 'atr',
+      );
 
+      // ── RSI sub-pane ─────────────────────────────────────────────────────────
       if (rsiInd && rsiContainerRef.current) {
-        rsiChartRef.current = createChart(rsiContainerRef.current, {
-          layout: {
-            background: { type: ColorType.Solid, color: '#0d0d14' },
-            textColor: '#94a3b8', fontSize: 10,
-          },
-          grid: {
-            vertLines: { color: '#1a1a2e', style: LineStyle.Solid },
-            horzLines: { color: '#1a1a2e', style: LineStyle.Solid },
-          },
-          crosshair: { mode: CrosshairMode.Normal },
-          timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#1e293b', visible: false },
-          rightPriceScale: { borderColor: '#1e293b', scaleMargins: { top: 0.1, bottom: 0.1 } },
-          localization: { timeFormatter: makeTimeFormatter(timezone) },
-          width:  rsiContainerRef.current.clientWidth,
-          height: rsiContainerRef.current.clientHeight,
-        });
-
+        rsiChartRef.current = createSubChart(rsiContainerRef.current);
         const rsiChart  = rsiChartRef.current;
         const rsiVals   = calcRsi(closes, rsiInd.period);
         const rsiLw     = rsiInd.lineWidth ?? 1;
@@ -316,85 +351,284 @@ export function CandleChart({
         rsiSeries.createPriceLine({ price: 70, color: '#ef444488', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
         rsiSeries.createPriceLine({ price: 30, color: '#22c55e88', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
         storeSeries(rsiInd.id, rsiSeries);
+      }
 
-        // ── Sync main ↔ RSI time axes ────────────────────────────────────
-        let syncing = false;
-        chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range) return;
-          syncing = true;
-          rsiChart.timeScale().setVisibleLogicalRange(range);
-          syncing = false;
+      // ── MACD sub-pane ─────────────────────────────────────────────────────────
+      if (macdInd && macdContainerRef.current) {
+        macdChartRef.current = createSubChart(macdContainerRef.current);
+        const macdChart = macdChartRef.current;
+        const { macd, signal, histogram } = calcMACD(closes, macdInd.fast, macdInd.slow, macdInd.signal);
+        const macdLw = macdInd.lineWidth ?? 1;
+
+        // Histogram bars (colored by sign)
+        const histSeries = macdChart.addHistogramSeries({
+          priceLineVisible: false, lastValueVisible: false,
+          color: '#3fb950',
         });
-        rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range) return;
-          syncing = true;
+        histSeries.setData(
+          candles
+            .map((_, i) => histogram[i] !== null ? {
+              time:  times[i]!,
+              value: histogram[i]!,
+              color: (histogram[i] ?? 0) >= 0 ? '#3fb95088' : '#f8514988',
+            } : null)
+            .filter((d): d is NonNullable<typeof d> => d !== null),
+        );
+
+        // MACD line
+        const macdLineSeries = macdChart.addLineSeries({
+          color: '#3b82f6', lineWidth: macdLw as 1,
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        });
+        macdLineSeries.setData(filterNull(macd, (v, i) => ({ time: times[i]!, value: v })));
+
+        // Signal line
+        const signalSeries = macdChart.addLineSeries({
+          color: '#f59e0b', lineWidth: 1,
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        });
+        signalSeries.setData(filterNull(signal, (v, i) => ({ time: times[i]!, value: v })));
+
+        storeSeries(macdInd.id,             macdLineSeries);
+        storeSeries(`${macdInd.id}-signal`, signalSeries);
+        storeSeries(`${macdInd.id}-hist`,   histSeries);
+      }
+
+      // ── Stochastic sub-pane ───────────────────────────────────────────────────
+      if (stochInd && stochContainerRef.current) {
+        stochChartRef.current = createSubChart(stochContainerRef.current);
+        const stochChart = stochChartRef.current;
+        const { k, d } = calcStoch(highs, lows, closes, stochInd.kPeriod, stochInd.dPeriod);
+        const stochLw = stochInd.lineWidth ?? 1;
+
+        // K line
+        const kSeries = stochChart.addLineSeries({
+          color: '#a78bfa', lineWidth: stochLw as 1,
+          priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
+        });
+        kSeries.setData(filterNull(k, (v, i) => ({ time: times[i]!, value: v })));
+
+        // D line
+        const dSeries = stochChart.addLineSeries({
+          color: '#f59e0b', lineWidth: 1,
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        });
+        dSeries.setData(filterNull(d, (v, i) => ({ time: times[i]!, value: v })));
+
+        // Level lines
+        kSeries.createPriceLine({ price: 80, color: '#ef444488', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
+        kSeries.createPriceLine({ price: 20, color: '#22c55e88', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '' });
+
+        storeSeries(stochInd.id,        kSeries);
+        storeSeries(`${stochInd.id}-d`, dSeries);
+      }
+
+      // ── ATR sub-pane ──────────────────────────────────────────────────────────
+      if (atrInd && atrContainerRef.current) {
+        atrChartRef.current = createSubChart(atrContainerRef.current);
+        const atrChart = atrChartRef.current;
+        const atrVals  = calcATR(highs, lows, closes, atrInd.period);
+        const atrLw    = atrInd.lineWidth ?? 1;
+
+        const atrSeries = atrChart.addLineSeries({
+          color: '#f59e0b', lineWidth: atrLw as 1,
+          priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: true,
+        });
+        atrSeries.setData(filterNull(atrVals, (v, i) => ({ time: times[i]!, value: v })));
+
+        storeSeries(atrInd.id, atrSeries);
+      }
+
+      // ── Collect all active sub-charts ─────────────────────────────────────────
+      const subCharts = [
+        rsiChartRef.current,
+        macdChartRef.current,
+        stochChartRef.current,
+        atrChartRef.current,
+      ].filter(Boolean) as IChartApi[];
+
+      // Sub-chart meta: chart ref + primary series id for crosshair position anchor
+      const allSubChartMeta: Array<[IChartApi | undefined, string]> = [
+        [rsiChartRef.current,   rsiInd?.id   ?? ''],
+        [macdChartRef.current,  macdInd?.id  ?? ''],
+        [stochChartRef.current, stochInd?.id ?? ''],
+        [atrChartRef.current,   atrInd?.id   ?? ''],
+      ];
+
+      // ── Shared crosshair sync guard ───────────────────────────────────────────
+      let crosshairSyncing = false;
+
+      // ── Time axis sync — main ↔ all sub-charts ────────────────────────────────
+      let timeRangeSyncing = false;
+
+      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (timeRangeSyncing || !range) return;
+        timeRangeSyncing = true;
+        subCharts.forEach((sc) => sc.timeScale().setVisibleLogicalRange(range));
+        timeRangeSyncing = false;
+      });
+
+      subCharts.forEach((sc) => {
+        sc.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (timeRangeSyncing || !range) return;
+          timeRangeSyncing = true;
           chart.timeScale().setVisibleLogicalRange(range);
-          syncing = false;
+          subCharts
+            .filter((other) => other !== sc)
+            .forEach((other) => other.timeScale().setVisibleLogicalRange(range));
+          timeRangeSyncing = false;
         });
+      });
 
-        // ── RSI pane crosshair → emit to parent (same logic as main chart) ─
-        rsiChart.subscribeCrosshairMove((rsiParam) => {
+      // ── Main chart crosshair ──────────────────────────────────────────────────
+      chart.subscribeCrosshairMove((param) => {
+        if (crosshairSyncing) return;
+        if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+          crosshairChangeCbRef.current?.(null);
+          crosshairSyncing = true;
+          subCharts.forEach((sc) => { try { sc.clearCrosshairPosition(); } catch { /* ignore */ } });
+          crosshairSyncing = false;
+          return;
+        }
+
+        const timeS  = param.time as number;
+        const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
+        if (!candle) return;
+
+        const ohlcv = {
+          open: candle.open, high: candle.high,
+          low:  candle.low,  close: candle.close, volume: candle.volume,
+        };
+        lastOhlcvRef.current = ohlcv;
+
+        // Build values: param.seriesData first (O(1) for main chart series),
+        // then binary-search fallback for sub-chart series.
+        const values: Record<string, number> = {};
+        if (seriesMapRef) {
+          for (const [key, series] of Object.entries(seriesMapRef.current)) {
+            if (!series) continue;
+            try {
+              const fromParam = (param.seriesData as Map<unknown, { value?: number }>).get(series);
+              if (fromParam !== undefined && typeof fromParam.value === 'number') {
+                values[key] = fromParam.value;
+                continue;
+              }
+              const fromTime = getSeriesValueAtTime(series, timeS);
+              if (fromTime !== undefined) values[key] = fromTime;
+            } catch { /* ignore */ }
+          }
+        }
+
+        crosshairChangeCbRef.current?.({ ohlcv, values });
+
+        // Sync crosshair position to all sub-charts
+        crosshairSyncing = true;
+        allSubChartMeta.forEach(([sc, seriesId]) => {
+          if (!sc || !seriesId) return;
+          const s = seriesMapRef?.current[seriesId];
+          if (!s) return;
+          const price = getSeriesValueAtTime(s, timeS);
+          if (price !== undefined) try { sc.setCrosshairPosition(price, timeS as LWTime, s); } catch { /* ignore */ }
+        });
+        crosshairSyncing = false;
+      });
+
+      // ── Sub-chart crosshair subscriptions ─────────────────────────────────────
+      allSubChartMeta.forEach(([sc]) => {
+        if (!sc) return;
+        sc.subscribeCrosshairMove((subParam) => {
           if (crosshairSyncing) return;
-          if (!rsiParam.time || !rsiParam.point || rsiParam.point.x < 0 || rsiParam.point.y < 0) {
+          if (!subParam.time || !subParam.point || subParam.point.x < 0 || subParam.point.y < 0) {
             crosshairChangeCbRef.current?.(null);
             crosshairSyncing = true;
             chartRef.current?.clearCrosshairPosition();
+            subCharts.forEach((other) => {
+              if (other !== sc) try { other.clearCrosshairPosition(); } catch { /* ignore */ }
+            });
             crosshairSyncing = false;
             return;
           }
-          const timeS  = rsiParam.time as number;
-          const candle = candles.find((c) => Math.floor(c.openTime / 1000) === timeS);
+
+          const time   = subParam.time as number;
+          const candle = candles.find((c) => Math.floor(c.openTime / 1000) === time);
           if (!candle) return;
-          const values = buildValues(rsiParam.seriesData as Map<unknown, { value?: number }>);
-          const ohlcv  = { open: candle.open, high: candle.high, low: candle.low, close: candle.close, volume: candle.volume };
+
+          const ohlcv = {
+            open: candle.open, high: candle.high,
+            low:  candle.low,  close: candle.close, volume: candle.volume,
+          };
           lastOhlcvRef.current = ohlcv;
+
+          // Query all series by time via binary search
+          const values: Record<string, number> = {};
+          if (seriesMapRef) {
+            for (const [key, series] of Object.entries(seriesMapRef.current)) {
+              if (!series) continue;
+              const v = getSeriesValueAtTime(series, time);
+              if (v !== undefined) values[key] = v;
+            }
+          }
+
           crosshairChangeCbRef.current?.({ ohlcv, values });
-        });
-      }
 
-      // ── Viewport restore / initial fit ────────────────────────────────────
-      // Called AFTER RSI sync is wired up so RSI follows when range is restored.
+          // Sync crosshair to main chart + all other sub-charts
+          crosshairSyncing = true;
+          const mainSeries = seriesMapRef?.current['candleSeries'];
+          if (mainSeries) {
+            try { chart.setCrosshairPosition(candle.close, time as LWTime, mainSeries); } catch { /* ignore */ }
+          }
+          allSubChartMeta.forEach(([other, otherId]) => {
+            if (!other || other === sc || !otherId) return;
+            const s = seriesMapRef?.current[otherId];
+            if (!s) return;
+            const price = getSeriesValueAtTime(s, time);
+            if (price !== undefined) try { other.setCrosshairPosition(price, time as LWTime, s); } catch { /* ignore */ }
+          });
+          crosshairSyncing = false;
+        });
+      });
+
+      // ── Viewport restore / initial fit ────────────────────────────────────────
       if (savedRangeRef.current) {
-        // Indicator change on same dataset → restore user's previous viewport
         chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
-        // RSI range propagates automatically via subscribeVisibleLogicalRangeChange
+        // Sub-charts follow automatically via subscribeVisibleLogicalRangeChange
       } else {
-        // New dataset (or very first load) → fit everything into view once
         chart.timeScale().fitContent();
-        if (rsiChartRef.current) rsiChartRef.current.timeScale().fitContent();
+        subCharts.forEach((sc) => sc.timeScale().fitContent());
       }
 
-      // ── Responsive resize ─────────────────────────────────────────────────
-      const wrapper = containerRef.current?.parentElement;
-      if (wrapper) {
-        const ro = new ResizeObserver(() => {
-          if (containerRef.current) {
-            chartRef.current?.applyOptions({
-              width:  containerRef.current.clientWidth,
-              height: containerRef.current.clientHeight,
-            });
-          }
-          if (rsiContainerRef.current) {
-            rsiChartRef.current?.applyOptions({
-              width:  rsiContainerRef.current.clientWidth,
-              height: rsiContainerRef.current.clientHeight,
-            });
-          }
-        });
-        ro.observe(wrapper);
-        roCleanup = () => ro.disconnect();
-      }
+      // ── Responsive resize ─────────────────────────────────────────────────────
+      const ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.floor(entry.contentRect.width);
+          const h = Math.floor(entry.contentRect.height);
+          if (entry.target === containerRef.current)
+            chartRef.current?.applyOptions({ width: w, height: h });
+          else if (entry.target === rsiContainerRef.current)
+            rsiChartRef.current?.applyOptions({ width: w, height: h });
+          else if (entry.target === macdContainerRef.current)
+            macdChartRef.current?.applyOptions({ width: w, height: h });
+          else if (entry.target === stochContainerRef.current)
+            stochChartRef.current?.applyOptions({ width: w, height: h });
+          else if (entry.target === atrContainerRef.current)
+            atrChartRef.current?.applyOptions({ width: w, height: h });
+        }
+      });
+
+      [containerRef, rsiContainerRef, macdContainerRef, stochContainerRef, atrContainerRef]
+        .forEach((ref) => { if (ref.current) ro.observe(ref.current); });
+      roCleanup = () => ro.disconnect();
     })();
 
     return () => {
-      // Save the current viewport before destroying the chart instance
       const range = chartRef.current?.timeScale().getVisibleLogicalRange();
       if (range) savedRangeRef.current = range;
 
-      chartRef.current?.remove();
-      chartRef.current = undefined;
-      rsiChartRef.current?.remove();
-      rsiChartRef.current = undefined;
+      chartRef.current?.remove();      chartRef.current      = undefined;
+      rsiChartRef.current?.remove();   rsiChartRef.current   = undefined;
+      macdChartRef.current?.remove();  macdChartRef.current  = undefined;
+      stochChartRef.current?.remove(); stochChartRef.current = undefined;
+      atrChartRef.current?.remove();   atrChartRef.current   = undefined;
       roCleanup?.();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -402,26 +636,96 @@ export function CandleChart({
 
   // ── Timezone: apply without recreating chart ────────────────────────────────
   useEffect(() => {
-    const localization      = { timeFormatter: makeTimeFormatter(timezone) };
-    const tickMarkFormatter = makeTickMarkFormatter(timezone);
-    chartRef.current?.applyOptions({ localization, timeScale: { tickMarkFormatter } });
-    rsiChartRef.current?.applyOptions({ localization, timeScale: { tickMarkFormatter } });
+    const opts = {
+      localization: { timeFormatter: makeTimeFormatter(timezone) },
+      timeScale:    { tickMarkFormatter: makeTickMarkFormatter(timezone) },
+    };
+    [chartRef, rsiChartRef, macdChartRef, stochChartRef, atrChartRef]
+      .forEach((r) => r.current?.applyOptions(opts));
   }, [timezone]);
 
   // ── Manual fit trigger (toolbar "fit to screen" button) ────────────────────
   useEffect(() => {
     if (fitTrigger > 0) {
-      chartRef.current?.timeScale().fitContent();
-      rsiChartRef.current?.timeScale().fitContent();
+      [chartRef, rsiChartRef, macdChartRef, stochChartRef, atrChartRef]
+        .forEach((r) => r.current?.timeScale().fitContent());
     }
   }, [fitTrigger]);
 
   return (
     <div className="w-full h-full flex flex-col">
-      <div ref={containerRef} style={{ flex: rsiActive ? '1 1 75%' : '1 1 100%' }} />
+
+      {/* Main chart — gets all remaining height */}
+      <div ref={containerRef} style={{ flex: 1, minHeight: 200 }} />
+
+      {/* RSI pane */}
       {rsiActive && (
-        <div ref={rsiContainerRef} style={{ flex: '0 0 25%' }} className="border-t border-[#1a1a2e]" />
+        <>
+          <div
+            onMouseDown={startResize('rsi')}
+            style={{ height: '4px', cursor: 'row-resize', background: '#1a1a2e', flexShrink: 0 }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#00e5c3')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = '#1a1a2e')}
+          />
+          <div
+            ref={rsiContainerRef}
+            style={{ height: paneHeights.rsi, flexShrink: 0 }}
+            className="border-t border-[#1a1a2e]"
+          />
+        </>
       )}
+
+      {/* MACD pane */}
+      {macdActive && (
+        <>
+          <div
+            onMouseDown={startResize('macd')}
+            style={{ height: '4px', cursor: 'row-resize', background: '#1a1a2e', flexShrink: 0 }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#00e5c3')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = '#1a1a2e')}
+          />
+          <div
+            ref={macdContainerRef}
+            style={{ height: paneHeights.macd, flexShrink: 0 }}
+            className="border-t border-[#1a1a2e]"
+          />
+        </>
+      )}
+
+      {/* Stochastic pane */}
+      {stochActive && (
+        <>
+          <div
+            onMouseDown={startResize('stoch')}
+            style={{ height: '4px', cursor: 'row-resize', background: '#1a1a2e', flexShrink: 0 }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#00e5c3')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = '#1a1a2e')}
+          />
+          <div
+            ref={stochContainerRef}
+            style={{ height: paneHeights.stoch, flexShrink: 0 }}
+            className="border-t border-[#1a1a2e]"
+          />
+        </>
+      )}
+
+      {/* ATR pane */}
+      {atrActive && (
+        <>
+          <div
+            onMouseDown={startResize('atr')}
+            style={{ height: '4px', cursor: 'row-resize', background: '#1a1a2e', flexShrink: 0 }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = '#00e5c3')}
+            onMouseLeave={(e) => (e.currentTarget.style.background = '#1a1a2e')}
+          />
+          <div
+            ref={atrContainerRef}
+            style={{ height: paneHeights.atr, flexShrink: 0 }}
+            className="border-t border-[#1a1a2e]"
+          />
+        </>
+      )}
+
     </div>
   );
 }
