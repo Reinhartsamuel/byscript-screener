@@ -259,15 +259,19 @@ export class AssetEngine {
     let signalType: 'bullish_cross' | 'bearish_cross' | null = null;
 
     const bullishConditions = screener.conditions.filter(
-      (c) => c.condition_type === 'cross_above' || c.condition_type === 'above_indicator' || c.condition_type === 'above_level',
+      (c) => c.condition_type === 'cross_above' || c.condition_type === 'above_indicator' ||
+             c.condition_type === 'above_level'  || c.condition_type === 'gt' ||
+             c.condition_type === 'gte',
     );
     const bearishConditions = screener.conditions.filter(
-      (c) => c.condition_type === 'cross_below' || c.condition_type === 'below_indicator' || c.condition_type === 'below_level',
+      (c) => c.condition_type === 'cross_below' || c.condition_type === 'below_indicator' ||
+             c.condition_type === 'below_level'  || c.condition_type === 'lt' ||
+             c.condition_type === 'lte',
     );
 
-    if (bullishConditions.length > 0 && this.evaluator.evaluate(bullishConditions, screener.indicators)) {
+    if (bullishConditions.length > 0 && this.evaluator.evaluate(bullishConditions, screener.indicators, candleInput)) {
       signalType = 'bullish_cross';
-    } else if (bearishConditions.length > 0 && this.evaluator.evaluate(bearishConditions, screener.indicators)) {
+    } else if (bearishConditions.length > 0 && this.evaluator.evaluate(bearishConditions, screener.indicators, candleInput)) {
       signalType = 'bearish_cross';
     } else {
       return;

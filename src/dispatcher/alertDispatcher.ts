@@ -37,13 +37,8 @@ export async function dispatchAlert(
   // 3. Find all users subscribed to this combo
   let subscribers: Awaited<ReturnType<typeof listSubscribedUsers>> = [];
   try {
-    subscribers = await listSubscribedUsers(
-      signal.symbol,
-      signal.timeframe,
-      emaFastPeriod,
-      emaSlowPeriod,
-    );
-    logger.info(`[Dispatcher] ${subscribers.length} subscriber(s) for ${signal.symbol}:${signal.timeframe}:EMA${emaFastPeriod}/${emaSlowPeriod}`);
+    subscribers = await listSubscribedUsers(signal.symbol, signal.timeframe);
+    logger.info(`[Dispatcher] ${subscribers.length} subscriber(s) for ${signal.symbol}:${signal.timeframe}`);
   } catch (err) {
     logger.error('[Dispatcher] Failed to query subscribers — no alerts sent:', err);
     return;

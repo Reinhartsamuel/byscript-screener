@@ -6,39 +6,22 @@ import { Button } from '@/components/ui/Button';
 import { ScreenerCard } from '@/components/ScreenerCard';
 import { CreateScreenerModal } from '@/components/CreateScreenerModal';
 import { getScreeners, updateScreener, deleteScreener, type Screener } from '@/lib/api';
-import type { MockScreener } from '@/lib/mock';
 
 type FilterTab = 'all' | 'active' | 'paused';
 
-/** Map Screener (DB) → MockScreener (UI) */
-function toMock(s: Screener): MockScreener {
-  return {
-    id:           s.id,
-    name:         s.name,
-    symbol:       s.symbol,
-    timeframe:    s.timeframe,
-    emaFast:      s.emaFast,
-    emaSlow:      s.emaSlow,
-    status:       s.enabled ? 'active' : 'paused',
-    lastSignal:   null,
-    lastSignalAt: null,
-    owner:        'me',
-  };
-}
-
 export default function ScreenerPage() {
-  const [screeners,       setScreeners]       = useState<MockScreener[]>([]);
+  const [screeners,       setScreeners]       = useState<Screener[]>([]);
   const [loading,         setLoading]         = useState(true);
   const [error,           setError]           = useState<string | null>(null);
   const [lastUpdated,     setLastUpdated]     = useState<Date | null>(null);
   const [showModal,       setShowModal]       = useState(false);
-  const [editingScreener, setEditingScreener] = useState<MockScreener | undefined>(undefined);
+  const [editingScreener, setEditingScreener] = useState<Screener | undefined>(undefined);
   const [filter,          setFilter]          = useState<FilterTab>('all');
 
   const fetchScreeners = useCallback(async () => {
     try {
       const data = await getScreeners();
-      setScreeners(data.map(toMock));
+      setScreeners(data);
       setLastUpdated(new Date());
       setError(null);
     } catch (err: unknown) {
@@ -56,19 +39,19 @@ export default function ScreenerPage() {
     return () => clearInterval(interval);
   }, [fetchScreeners]);
 
-  const activeCount = screeners.filter((s) => s.status === 'active').length;
-  const filtered    = screeners.filter((s) => filter === 'all' || s.status === filter);
+  const activeCount = screeners.filter((s) => s.enabled).length;
+  const filtered    = screeners.filter((s) => filter === 'all' || (filter === 'active' ? s.enabled : !s.enabled));
 
   // ── Handlers ──────────────────────────────────────────────────────────────────
 
-  const handleCreated = (s: MockScreener) => {
+  const handleCreated = (s: Screener) => {
     setScreeners((prev) => [s, ...prev]);
   };
 
-  const handleUpdated = (s: MockScreener) =>
+  const handleUpdated = (s: Screener) =>
     setScreeners((prev) => prev.map((x) => (x.id === s.id ? s : x)));
 
-  const handleEdit = (s: MockScreener) => {
+  const handleEdit = (s: Screener) => {
     setEditingScreener(s);
     setShowModal(true);
   };
@@ -76,11 +59,11 @@ export default function ScreenerPage() {
   const handleToggle = async (id: number) => {
     const current = screeners.find((s) => s.id === id);
     if (!current) return;
-    const newEnabled = current.status === 'paused';
+    const newEnabled = !current.enabled;
 
     // Optimistic update
     setScreeners((prev) =>
-      prev.map((s) => s.id === id ? { ...s, status: newEnabled ? 'active' : 'paused' } : s),
+      prev.map((s) => s.id === id ? { ...s, enabled: newEnabled } : s),
     );
 
     try {
@@ -88,7 +71,7 @@ export default function ScreenerPage() {
     } catch {
       // Rollback on error
       setScreeners((prev) =>
-        prev.map((s) => s.id === id ? { ...s, status: current.status } : s),
+        prev.map((s) => s.id === id ? { ...s, enabled: current.enabled } : s),
       );
     }
   };
@@ -99,7 +82,6 @@ export default function ScreenerPage() {
     try {
       await deleteScreener(id);
     } catch {
-      // Rollback — re-fetch
       void fetchScreeners();
     }
   };
@@ -129,7 +111,6 @@ export default function ScreenerPage() {
         }
         actions={
           <div className="flex items-center gap-3">
-            {/* Live indicator */}
             {!loading && !error && (
               <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -214,7 +195,7 @@ export default function ScreenerPage() {
             </p>
             <p className="text-xs text-[var(--text-muted)] mb-5">
               {filter === 'all'
-                ? 'Create a screener to start monitoring EMA crossovers'
+                ? 'Create a screener to start monitoring your conditions'
                 : 'Change the filter to see other screeners'}
             </p>
             {filter === 'all' && (
@@ -247,7 +228,6 @@ export default function ScreenerPage() {
         initialData={editingScreener}
         onCreated={handleCreated}
         onUpdated={handleUpdated}
-        nextId={screeners.length + 1}
       />
     </>
   );

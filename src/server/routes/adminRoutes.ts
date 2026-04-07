@@ -18,8 +18,6 @@ adminRouter.get('/screeners', async (_req: Request, res: Response) => {
     name:        r.name,
     symbol:      r.symbol,
     timeframe:   r.timeframe,
-    emaFast:     r.ema_fast,
-    emaSlow:     r.ema_slow,
     enabled:     r.enabled,
     createdAt:   r.created_at,
     updatedAt:   r.updated_at,

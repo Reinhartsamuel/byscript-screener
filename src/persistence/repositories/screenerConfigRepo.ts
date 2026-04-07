@@ -2,88 +2,176 @@ import { query } from '../db';
 import { isPostgresEnabled } from '../db';
 
 export interface ScreenerConfigRow {
-  id: number;
-  user_id: number;
-  name: string | null;
-  symbol: string;
-  timeframe: string;
-  ema_fast: number;
-  ema_slow: number;
-  enabled: boolean;
+  id:         number;
+  user_id:    number;
+  name:       string | null;
+  symbol:     string;
+  timeframe:  string;
+  enabled:    boolean;
   created_at: Date;
   updated_at: Date;
 }
 
-export interface CreateScreenerParams {
-  name?: string;
-  symbol: string;
-  timeframe: string;
-  emaFast: number;
-  emaSlow: number;
+// ── New multi-indicator types ─────────────────────────────────────────────────
+
+export interface IndicatorParam {
+  type:          string;
+  params:        Record<string, number | string>;
+  display_order: number;
 }
 
-/** List all screeners for a specific user. */
-export async function listByUser(userId: number): Promise<ScreenerConfigRow[]> {
+export interface ConditionParam {
+  condition_type: string;
+  left_operand:   { indicator?: string; output?: string; value?: number; ohlcv?: string };
+  right_operand:  { indicator?: string; output?: string; value?: number; ohlcv?: string };
+  logic_operator: 'AND' | 'OR';
+}
+
+export interface CreateScreenerParams {
+  name?:       string;
+  symbol:      string;
+  timeframe:   string;
+  indicators:  IndicatorParam[];
+  conditions:  ConditionParam[];
+}
+
+export interface FullScreenerRow extends ScreenerConfigRow {
+  indicators: Array<{
+    id:             number;
+    indicator_type: string;
+    params:         Record<string, number | string>;
+    display_order:  number;
+  }>;
+  conditions: Array<{
+    id:             number;
+    condition_type: string;
+    left_operand:   Record<string, unknown>;
+    right_operand:  Record<string, unknown>;
+    logic_operator: string;
+  }>;
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Attach indicators and conditions to a base screener row. */
+async function hydrate(row: ScreenerConfigRow): Promise<FullScreenerRow> {
+  const indicators = await query<{
+    id: number; indicator_type: string; params: Record<string, number | string>; display_order: number;
+  }>(
+    `SELECT id, indicator_type, params, display_order
+     FROM screener_indicators WHERE screener_id = $1 ORDER BY display_order`,
+    [row.id],
+  );
+  const conditions = await query<{
+    id: number; condition_type: string; left_operand: Record<string, unknown>;
+    right_operand: Record<string, unknown>; logic_operator: string;
+  }>(
+    `SELECT id, condition_type, left_operand, right_operand, logic_operator
+     FROM screener_conditions WHERE screener_id = $1 ORDER BY id`,
+    [row.id],
+  );
+  return { ...row, indicators, conditions };
+}
+
+// ── Public API ────────────────────────────────────────────────────────────────
+
+/** List all screeners (full) for a specific user. */
+export async function listFullByUser(userId: number): Promise<FullScreenerRow[]> {
   if (!isPostgresEnabled()) return [];
   try {
-    // v2 schema: join with screener_indicators to get ema params
-    return query<ScreenerConfigRow>(
-      `SELECT sc.id, sc.user_id, sc.name, sc.symbol, sc.timeframe, sc.enabled, sc.created_at, sc.updated_at,
-              COALESCE((si.params->>'fast')::int, 9)  AS ema_fast,
-              COALESCE((si.params->>'slow')::int, 21) AS ema_slow
-       FROM screener_configs sc
-       LEFT JOIN screener_indicators si ON si.screener_id = sc.id AND si.indicator_type = 'ema'
-       WHERE sc.user_id = $1
-       ORDER BY sc.created_at ASC`,
+    const rows = await query<ScreenerConfigRow>(
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs
+       WHERE user_id = $1
+       ORDER BY created_at ASC`,
       [userId],
     );
+    return Promise.all(rows.map(hydrate));
   } catch {
-    // Pre-migration fallback: table may not exist or may be v1
     return [];
   }
 }
 
-/** Create a new screener config for a user. */
+/** Legacy: list screeners (flat, with ema_fast/ema_slow from old join). */
+export async function listByUser(userId: number): Promise<ScreenerConfigRow[]> {
+  if (!isPostgresEnabled()) return [];
+  try {
+    return query<ScreenerConfigRow>(
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs
+       WHERE user_id = $1
+       ORDER BY created_at ASC`,
+      [userId],
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Create a new screener config with indicators and conditions. */
 export async function create(
   userId: number,
   params: CreateScreenerParams,
-): Promise<ScreenerConfigRow> {
-  // Insert into new screener_configs (no ema_fast/ema_slow columns)
-  const rows = await query<{ id: number; user_id: number; name: string | null; symbol: string; timeframe: string; enabled: boolean; created_at: Date; updated_at: Date }>(
-    `INSERT INTO screener_configs
-       (user_id, name, symbol, timeframe, enabled)
+): Promise<FullScreenerRow> {
+  const rows = await query<ScreenerConfigRow>(
+    `INSERT INTO screener_configs (user_id, name, symbol, timeframe, enabled)
      VALUES ($1, $2, $3, $4, TRUE)
-     RETURNING *`,
+     RETURNING id, user_id, name, symbol, timeframe, enabled, created_at, updated_at`,
     [userId, params.name ?? null, params.symbol, params.timeframe],
   );
   const row = rows[0];
   if (!row) throw new Error('createScreenerConfig returned no row');
 
-  // Insert EMA indicator into screener_indicators
-  await query(
-    `INSERT INTO screener_indicators (screener_id, indicator_type, params, display_order)
-     VALUES ($1, 'ema', $2, 0)`,
-    [row.id, JSON.stringify({ fast: params.emaFast, slow: params.emaSlow })],
-  );
+  // Insert indicators
+  for (const ind of params.indicators) {
+    await query(
+      `INSERT INTO screener_indicators (screener_id, indicator_type, params, display_order)
+       VALUES ($1, $2, $3, $4)`,
+      [row.id, ind.type, JSON.stringify(ind.params), ind.display_order],
+    );
+  }
 
-  return {
-    ...row,
-    ema_fast: params.emaFast,
-    ema_slow: params.emaSlow,
-  };
+  // Insert conditions
+  for (const cond of params.conditions) {
+    await query(
+      `INSERT INTO screener_conditions (screener_id, condition_type, left_operand, right_operand, logic_operator)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [
+        row.id,
+        cond.condition_type,
+        JSON.stringify(cond.left_operand),
+        JSON.stringify(cond.right_operand),
+        cond.logic_operator,
+      ],
+    );
+  }
+
+  return hydrate(row);
 }
 
-/** Get a single screener by id (no user filter — used internally). */
+/** Get a single screener (full) by id — no user filter (used internally). */
+export async function getFullById(id: number): Promise<FullScreenerRow | null> {
+  if (!isPostgresEnabled()) return null;
+  try {
+    const rows = await query<ScreenerConfigRow>(
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs WHERE id = $1 LIMIT 1`,
+      [id],
+    );
+    if (!rows[0]) return null;
+    return hydrate(rows[0]);
+  } catch {
+    return null;
+  }
+}
+
+/** Get a single screener by id (flat) — used internally for PATCH/DELETE. */
 export async function getById(id: number): Promise<ScreenerConfigRow | null> {
   if (!isPostgresEnabled()) return null;
   try {
     const rows = await query<ScreenerConfigRow>(
-      `SELECT sc.id, sc.user_id, sc.name, sc.symbol, sc.timeframe, sc.enabled, sc.created_at, sc.updated_at,
-              COALESCE((si.params->>'fast')::int, 9)  AS ema_fast,
-              COALESCE((si.params->>'slow')::int, 21) AS ema_slow
-       FROM screener_configs sc
-       LEFT JOIN screener_indicators si ON si.screener_id = sc.id AND si.indicator_type = 'ema'
-       WHERE sc.id = $1 LIMIT 1`,
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs WHERE id = $1 LIMIT 1`,
       [id],
     );
     return rows[0] ?? null;
@@ -99,9 +187,7 @@ export async function updateEnabled(
   enabled: boolean,
 ): Promise<void> {
   await query(
-    `UPDATE screener_configs
-     SET enabled = $1, updated_at = NOW()
-     WHERE id = $2 AND user_id = $3`,
+    `UPDATE screener_configs SET enabled = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3`,
     [enabled, id, userId],
   );
 }
@@ -113,9 +199,7 @@ export async function updateName(
   name: string,
 ): Promise<void> {
   await query(
-    `UPDATE screener_configs
-     SET name = $1, updated_at = NOW()
-     WHERE id = $2 AND user_id = $3`,
+    `UPDATE screener_configs SET name = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3`,
     [name.trim() || null, id, userId],
   );
 }
@@ -131,20 +215,17 @@ export async function deleteById(id: number, userId: number): Promise<void> {
 /**
  * Fetch all enabled screener configs across all users.
  * Used at startup to initialize the scanner pool.
- * Excludes rows where user_id IS NULL (legacy pre-migration rows).
  */
-export async function listAllEnabled(): Promise<ScreenerConfigRow[]> {
+export async function listAllEnabled(): Promise<FullScreenerRow[]> {
   if (!isPostgresEnabled()) return [];
   try {
-    return query<ScreenerConfigRow>(
-      `SELECT sc.id, sc.user_id, sc.name, sc.symbol, sc.timeframe, sc.enabled, sc.created_at, sc.updated_at,
-              COALESCE((si.params->>'fast')::int, 9)  AS ema_fast,
-              COALESCE((si.params->>'slow')::int, 21) AS ema_slow
-       FROM screener_configs sc
-       LEFT JOIN screener_indicators si ON si.screener_id = sc.id AND si.indicator_type = 'ema'
-       WHERE sc.enabled = TRUE AND sc.user_id IS NOT NULL
-       ORDER BY sc.symbol, sc.timeframe`,
+    const rows = await query<ScreenerConfigRow>(
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs
+       WHERE enabled = TRUE AND user_id IS NOT NULL
+       ORDER BY symbol, timeframe`,
     );
+    return Promise.all(rows.map(hydrate));
   } catch {
     return [];
   }
@@ -152,7 +233,7 @@ export async function listAllEnabled(): Promise<ScreenerConfigRow[]> {
 
 export interface ScreenerConfigWithUser extends ScreenerConfigRow {
   display_name: string | null;
-  email: string | null;
+  email:        string | null;
 }
 
 /**
@@ -164,11 +245,8 @@ export async function listAllWithUsers(): Promise<ScreenerConfigWithUser[]> {
   try {
     return query<ScreenerConfigWithUser>(
       `SELECT sc.id, sc.user_id, sc.name, sc.symbol, sc.timeframe, sc.enabled, sc.created_at, sc.updated_at,
-              COALESCE((si.params->>'fast')::int, 9)  AS ema_fast,
-              COALESCE((si.params->>'slow')::int, 21) AS ema_slow,
               u.display_name, u.email
        FROM screener_configs sc
-       LEFT JOIN screener_indicators si ON si.screener_id = sc.id AND si.indicator_type = 'ema'
        LEFT JOIN screener_users u ON u.id = sc.user_id
        WHERE sc.user_id IS NOT NULL
        ORDER BY sc.symbol, sc.timeframe, sc.created_at`,
@@ -183,26 +261,16 @@ export async function listAllWithUsers(): Promise<ScreenerConfigWithUser[]> {
  * Used by alertDispatcher to fan-out signals to the right users.
  */
 export async function listSubscribedUsers(
-  symbol: string,
+  symbol:    string,
   timeframe: string,
-  emaFast: number,
-  emaSlow: number,
 ): Promise<ScreenerConfigRow[]> {
   if (!isPostgresEnabled()) return [];
   try {
     return query<ScreenerConfigRow>(
-      `SELECT sc.id, sc.user_id, sc.name, sc.symbol, sc.timeframe, sc.enabled, sc.created_at, sc.updated_at,
-              COALESCE((si.params->>'fast')::int, 9)  AS ema_fast,
-              COALESCE((si.params->>'slow')::int, 21) AS ema_slow
-       FROM screener_configs sc
-       LEFT JOIN screener_indicators si ON si.screener_id = sc.id AND si.indicator_type = 'ema'
-       WHERE sc.symbol = $1
-         AND sc.timeframe = $2
-         AND COALESCE((si.params->>'fast')::int, 9)  = $3
-         AND COALESCE((si.params->>'slow')::int, 21) = $4
-         AND sc.enabled = TRUE
-         AND sc.user_id IS NOT NULL`,
-      [symbol, timeframe, emaFast, emaSlow],
+      `SELECT id, user_id, name, symbol, timeframe, enabled, created_at, updated_at
+       FROM screener_configs
+       WHERE symbol = $1 AND timeframe = $2 AND enabled = TRUE AND user_id IS NOT NULL`,
+      [symbol, timeframe],
     );
   } catch {
     return [];

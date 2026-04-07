@@ -16,24 +16,52 @@ function authHeaders(): Record<string, string> {
 
 // ─── Screener CRUD ────────────────────────────────────────────────────────────
 
-export interface Screener {
-  id:        number;
-  name:      string;
-  symbol:    string;
-  timeframe: string;
-  emaFast:   number;
-  emaSlow:   number;
-  enabled:   boolean;
-  createdAt: string;
-  updatedAt: string;
+export interface ScreenerIndicator {
+  id:             number;
+  indicator_type: string;
+  params:         Record<string, number | string>;
+  display_order:  number;
 }
 
-export interface CreateScreenerParams {
-  name?:      string;
+export interface ScreenerCondition {
+  id:             number;
+  condition_type: string;
+  left_operand:   Record<string, unknown>;
+  right_operand:  Record<string, unknown>;
+  logic_operator: string;
+}
+
+export interface Screener {
+  id:         number;
+  name:       string;
   symbol:     string;
   timeframe:  string;
-  emaFast:    number;
-  emaSlow:    number;
+  enabled:    boolean;
+  indicators: ScreenerIndicator[];
+  conditions: ScreenerCondition[];
+  createdAt:  string;
+  updatedAt:  string;
+}
+
+export interface CreateIndicatorPayload {
+  type:          string;
+  params:        Record<string, number | string>;
+  display_order: number;
+}
+
+export interface CreateConditionPayload {
+  condition_type: string;
+  left_operand:   { indicator?: string; output?: string; value?: number; ohlcv?: string };
+  right_operand:  { indicator?: string; output?: string; value?: number; ohlcv?: string };
+  logic_operator: 'AND' | 'OR';
+}
+
+export interface CreateScreenerPayload {
+  name?:       string;
+  symbol:      string;
+  timeframe:   string;
+  indicators:  CreateIndicatorPayload[];
+  conditions:  CreateConditionPayload[];
 }
 
 export async function getScreeners(): Promise<Screener[]> {
@@ -45,11 +73,11 @@ export async function getScreeners(): Promise<Screener[]> {
   return res.json() as Promise<Screener[]>;
 }
 
-export async function createScreener(params: CreateScreenerParams): Promise<Screener> {
+export async function createScreener(payload: CreateScreenerPayload): Promise<Screener> {
   const res = await fetch('/api/backend/screeners', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(params),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const err = await res.json() as { error?: string };
@@ -76,51 +104,24 @@ export async function deleteScreener(id: number): Promise<void> {
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
 }
 
-export interface BackendEmaState {
-  fast: number;
-  slow: number;
-}
-
-export interface BackendScannerStatus {
-  symbol: string;
-  timeframe: string;
-  emaFast: number;
-  emaSlow: number;
-  wsConnected: boolean;
-  lastCandleCloseTime: string | null;
-  lastSignalKey: string | null;
-  emaState: BackendEmaState | null;
-}
-
 export interface BackendStatus {
-  mode: 'live' | 'historical_replay';
-  feed: {
-    provider: string;
-    wsConnected: boolean;
-    liveFeed: boolean;
-    totalScanners: number;
-    activeScanners: number;
-    lastSignalKey?: string | null;
-  };
-  scanners: Record<string, BackendScannerStatus>;
+  mode:            'live' | 'historical_replay';
+  wsConnected:     boolean;
+  symbols:         string[];
+  lastCandle:      Record<string, number>;
+  activeScreeners: number;
   dependencies: {
-    redis: { enabled: boolean; ready: boolean | null; note?: string };
-    postgres: { enabled: boolean; ready: boolean | null; note?: string };
-    telegram: { enabled: boolean; configured: boolean; lastSendStatus: 'sent' | 'failed' | 'suppressed' | null; note?: string };
-  };
-  flags: {
-    redisDisabled: boolean;
-    postgresDisabled: boolean;
-    telegramDisabled: boolean;
-    dryRun: boolean;
-    historicalReplay: boolean;
+    redis:    { enabled: boolean; ready: boolean };
+    postgres: { enabled: boolean; ready: boolean };
+    telegram: { enabled: boolean; configured: boolean };
   };
   recentSignals: Array<{
-    id: number;
+    id:         number;
+    symbol:     string;
+    timeframe:  string;
     signalType: string;
-    candleCloseTime: number;
-    price: number;
-    createdAt: string;
+    price:      number;
+    createdAt:  string;
   }>;
 }
 
@@ -128,43 +129,6 @@ export async function getBackendStatus(): Promise<BackendStatus> {
   const res = await fetch('/api/backend/status', { cache: 'no-store' });
   if (!res.ok) throw new Error(`Backend returned ${res.status}`);
   return res.json() as Promise<BackendStatus>;
-}
-
-/**
- * Fetches live scanner state from the backend and maps it to MockScreener[].
- * Signal key format: "signal:{symbol}:{timeframe}:{timestampMs}:{signalType}"
- */
-export async function getLiveScreeners(): Promise<import('@/lib/mock').MockScreener[]> {
-  const status = await getBackendStatus();
-
-  return Object.values(status.scanners).map((scanner, index) => {
-    const ticker = scanner.symbol.replace('USDT', '');
-
-    let lastSignal: 'bullish_cross' | 'bearish_cross' | null = null;
-    let lastSignalAt: string | null = null;
-
-    if (scanner.lastSignalKey) {
-      // "signal:BTCUSDT:1m:1743619452000:bullish_cross"
-      const parts = scanner.lastSignalKey.split(':');
-      const tsMs  = parseInt(parts[3] ?? '0', 10);
-      const type  = parts[4];
-      if (type === 'bullish_cross' || type === 'bearish_cross') lastSignal = type;
-      if (tsMs) lastSignalAt = new Date(tsMs).toISOString();
-    }
-
-    return {
-      id:          index + 1,
-      name:        `${ticker} ${scanner.timeframe}`,
-      symbol:      scanner.symbol,
-      timeframe:   scanner.timeframe,
-      emaFast:     scanner.emaFast,
-      emaSlow:     scanner.emaSlow,
-      status:      scanner.wsConnected ? 'active' : 'paused',
-      lastSignal,
-      lastSignalAt,
-      owner:       'system',
-    };
-  });
 }
 
 // ─── Candle Data ──────────────────────────────────────────────────────────────

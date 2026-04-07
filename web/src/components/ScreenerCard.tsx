@@ -3,11 +3,11 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Card } from './ui/Card';
 import { Badge, StatusDot } from './ui/Badge';
-import type { MockScreener } from '@/lib/mock';
+import type { Screener } from '@/lib/api';
 
 interface ScreenerCardProps {
-  screener: MockScreener;
-  onEdit:   (s: MockScreener) => void;
+  screener: Screener;
+  onEdit:   (s: Screener) => void;
   onToggle: (id: number) => void;
   onDelete: (id: number) => void;
 }
@@ -34,6 +34,37 @@ const SYMBOL_STRIPE: Record<string, string> = {
   SOLUSDT: 'bg-purple-500',
 };
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function operandLabel(op: Record<string, unknown>): string {
+  if (op['ohlcv'])     return String(op['ohlcv']).toUpperCase();
+  if (op['value'] !== undefined) return String(op['value']);
+  if (op['indicator']) {
+    // "ema:length=9,source=close" → "EMA(9)"
+    const raw = String(op['indicator']);
+    const [type, rest] = raw.split(':') as [string, string | undefined];
+    if (!rest) return type.toUpperCase();
+    const params = rest.split(',')
+      .filter((p) => !p.startsWith('source='))
+      .map((p) => p.split('=')[1] ?? p)
+      .join(', ');
+    return `${type.toUpperCase()}(${params})`;
+  }
+  return '?';
+}
+
+function conditionSummary(screener: Screener): string {
+  if (screener.conditions.length === 0) return 'No conditions';
+  const lines = screener.conditions.map((c, i) => {
+    const left  = operandLabel(c.left_operand);
+    const right = operandLabel(c.right_operand);
+    const op    = c.condition_type.replace(/_/g, ' ');
+    const prefix = i === 0 ? '' : `${c.logic_operator} `;
+    return `${prefix}${left} ${op} ${right}`;
+  });
+  return lines.join(' · ');
+}
+
 // ─── 3-dot dropdown menu ─────────────────────────────────────────────────────
 
 function ActionMenu({
@@ -41,11 +72,10 @@ function ActionMenu({
   onEdit,
   onToggle,
   onDelete,
-}: Omit<ScreenerCardProps, 'screener'> & { screener: MockScreener }) {
+}: Omit<ScreenerCardProps, 'screener'> & { screener: Screener }) {
   const [open,    setOpen]    = useState(false);
   const menuRef               = useRef<HTMLDivElement>(null);
 
-  // Close when clicking outside
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
@@ -56,6 +86,8 @@ function ActionMenu({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
+
+  const isActive = screener.enabled;
 
   return (
     <div ref={menuRef} className="relative">
@@ -85,7 +117,7 @@ function ActionMenu({
             onClick={() => { setOpen(false); onToggle(screener.id); }}
             className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-[var(--text)] hover:bg-[var(--surface-2)] transition-colors text-left"
           >
-            {screener.status === 'active' ? (
+            {isActive ? (
               <>
                 <svg className="w-3.5 h-3.5 text-[var(--text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" />
@@ -120,70 +152,67 @@ function ActionMenu({
 // ─── ScreenerCard ─────────────────────────────────────────────────────────────
 
 export function ScreenerCard({ screener, onEdit, onToggle, onDelete }: ScreenerCardProps) {
-  const symbolColor  = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
-  const stripeColor  = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
-  const isActive     = screener.status === 'active';
-  const ticker       = screener.symbol.replace('USDT', '');
+  const symbolColor = SYMBOL_COLORS[screener.symbol] ?? 'text-[var(--text)]';
+  const stripeColor = SYMBOL_STRIPE[screener.symbol] ?? 'bg-indigo-500';
+  const isActive    = screener.enabled;
+  const ticker      = screener.symbol.replace('USDT', '');
+  const summary     = conditionSummary(screener);
 
   return (
     <Card className="overflow-hidden !p-0">
       {/* Colored top stripe */}
       <div className={['h-0.5 w-full', stripeColor].join(' ')} />
       <div className="p-5">
-      {/* ── Row 1: status + actions ── */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <StatusDot active={isActive} />
-          <Badge variant={isActive ? 'success' : 'neutral'}>
-            {isActive ? 'Active' : 'Paused'}
-          </Badge>
+        {/* ── Row 1: status + actions ── */}
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <StatusDot active={isActive} />
+            <Badge variant={isActive ? 'success' : 'neutral'}>
+              {isActive ? 'Active' : 'Paused'}
+            </Badge>
+          </div>
+          <ActionMenu
+            screener={screener}
+            onEdit={onEdit}
+            onToggle={onToggle}
+            onDelete={onDelete}
+          />
         </div>
-        <ActionMenu
-          screener={screener}
-          onEdit={onEdit}
-          onToggle={onToggle}
-          onDelete={onDelete}
-        />
-      </div>
 
-      {/* ── Row 2: asset + timeframe ── */}
-      <div className="flex items-baseline justify-between mb-1">
-        <span className={['text-xl font-bold tracking-tight', symbolColor].join(' ')}>
-          {ticker}
-          <span className="text-[var(--text-muted)] font-normal text-sm">/USDT</span>
-        </span>
-        <span className="font-mono text-sm font-semibold bg-[var(--surface-2)] border border-[var(--border-light)] text-[var(--text-muted)] px-2 py-0.5 rounded-lg">
-          {screener.timeframe}
-        </span>
-      </div>
+        {/* ── Row 2: asset + timeframe ── */}
+        <div className="flex items-baseline justify-between mb-1">
+          <span className={['text-xl font-bold tracking-tight', symbolColor].join(' ')}>
+            {ticker}
+            <span className="text-[var(--text-muted)] font-normal text-sm">/USDT</span>
+          </span>
+          <span className="font-mono text-sm font-semibold bg-[var(--surface-2)] border border-[var(--border-light)] text-[var(--text-muted)] px-2 py-0.5 rounded-lg">
+            {screener.timeframe}
+          </span>
+        </div>
 
-      {/* ── Row 3: screener name ── */}
-      <p className="text-xs text-[var(--text-muted)] mb-4 truncate">{screener.name}</p>
+        {/* ── Row 3: screener name ── */}
+        <p className="text-xs text-[var(--text-muted)] mb-4 truncate">{screener.name}</p>
 
-      {/* ── Row 4: rule ── */}
-      <div className="flex items-center gap-1.5 mb-4 text-xs">
-        <span className="text-[var(--text-muted)]">EMA</span>
-        <span className="font-mono font-semibold text-indigo-400">{screener.emaFast}</span>
-        <span className="text-[var(--text-muted)]">crosses</span>
-        <span className="font-mono font-semibold text-indigo-300">{screener.emaSlow}</span>
-      </div>
+        {/* ── Row 4: condition summary ── */}
+        <div className="mb-4">
+          <p className="text-xs text-[var(--text-muted)] line-clamp-2 leading-relaxed">
+            {summary}
+          </p>
+        </div>
 
-      {/* ── Divider ── */}
-      <div className="border-t border-[var(--border)] mb-3" />
+        {/* ── Divider ── */}
+        <div className="border-t border-[var(--border)] mb-3" />
 
-      {/* ── Row 5: last signal ── */}
-      <div className="flex items-center justify-between">
-        {screener.lastSignal ? (
-          <Badge variant={screener.lastSignal === 'bullish_cross' ? 'success' : 'danger'}>
-            {screener.lastSignal === 'bullish_cross' ? '▲ Bullish' : '▼ Bearish'}
-          </Badge>
-        ) : (
-          <span className="text-xs text-[var(--text-muted)] italic">No signal yet</span>
-        )}
-        <span className="text-[10px] text-[var(--text-muted)]">
-          {formatTime(screener.lastSignalAt)}
-        </span>
-      </div>
+        {/* ── Row 5: indicator count ── */}
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-[var(--text-muted)]">
+            {screener.indicators.length} indicator{screener.indicators.length !== 1 ? 's' : ''}
+            {screener.conditions.length > 0 && ` · ${screener.conditions.length} condition${screener.conditions.length !== 1 ? 's' : ''}`}
+          </span>
+          <span className="text-[10px] text-[var(--text-muted)]">
+            {formatTime(screener.createdAt)}
+          </span>
+        </div>
       </div>
     </Card>
   );
