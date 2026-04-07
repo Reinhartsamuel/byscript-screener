@@ -1,12 +1,30 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import type { Screener, ScreenerValues, SignalEvent } from '@/lib/api';
-import { updateScreener, getScreenerSignals } from '@/lib/api';
+import {
+  updateScreener,
+  getScreenerSignals,
+  type Screener,
+  type ScreenerValues,
+  type SignalEvent,
+} from '@/lib/api';
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-function operandLabel(op: { indicator?: string; output?: string; value?: number; ohlcv?: string }): string {
+function indicatorKeyLabel(key: string, withOutput?: string): string {
+  const [type, paramsStr] = key.split(':');
+  const params = Object.fromEntries(
+    (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string])
+  );
+  const t      = (type ?? '').toUpperCase();
+  const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+  const base   = length ? `${t}(${length})` : t;
+  return withOutput ? `${base} · ${withOutput}` : base;
+}
+
+type OperandObj = { indicator?: string; output?: string; value?: number; ohlcv?: string };
+
+function operandLabel(op: OperandObj): string {
   if (op.ohlcv)               return op.ohlcv.charAt(0).toUpperCase() + op.ohlcv.slice(1);
   if (op.value !== undefined)  return String(op.value);
   if (op.indicator) {
@@ -16,8 +34,8 @@ function operandLabel(op: { indicator?: string; output?: string; value?: number;
     );
     const t      = (type ?? '').toUpperCase();
     const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
-    const suffix = op.output && op.output !== 'value' ? `·${op.output}` : '';
-    return length ? `${t}(${length})${suffix}` : t;
+    const base   = length ? `${t}(${length})` : t;
+    return op.output && op.output !== 'value' ? `${base} · ${op.output}` : base;
   }
   return '?';
 }
@@ -26,33 +44,99 @@ function operatorLabel(condType: string): string {
   switch (condType) {
     case 'cross_above': return 'crossover';
     case 'cross_below': return 'crossunder';
-    case 'gt':          return '>';
-    case 'gte':         return '>=';
-    case 'lt':          return '<';
-    case 'lte':         return '<=';
-    case 'equal':       return '==';
-    default:            return condType;
+    case 'gt':    return '>';
+    case 'gte':   return '>=';
+    case 'lt':    return '<';
+    case 'lte':   return '<=';
+    case 'equal': return '==';
+    default:      return condType;
   }
 }
 
-function indicatorKeyLabel(key: string): string {
-  const [type, paramsStr] = key.split(':');
-  const params = Object.fromEntries(
-    (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string])
-  );
-  const t      = (type ?? '').toUpperCase();
-  const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
-  return length ? `${t}(${length})` : t;
+function formatTime(ms: number): string {
+  return new Date(ms).toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit', month: 'short',
+    hour: '2-digit', minute: '2-digit',
+    hour12: false,
+  });
 }
 
-function buildAvailableVars(screener: Screener): string[] {
+function buildPreviewVars(screener: Screener, values: ScreenerValues | null): Record<string, string> {
+  const vars: Record<string, string> = {
+    '{{symbol}}':    screener.symbol,
+    '{{timeframe}}': screener.timeframe,
+    '{{open}}':   values?.candle?.open.toFixed(2)   ?? '—',
+    '{{high}}':   values?.candle?.high.toFixed(2)   ?? '—',
+    '{{low}}':    values?.candle?.low.toFixed(2)    ?? '—',
+    '{{close}}':  values?.candle?.close.toFixed(2)  ?? '—',
+    '{{volume}}': values?.candle?.volume.toFixed(4) ?? '—',
+  };
+  if (values?.indicators) {
+    for (const [key, val] of Object.entries(values.indicators)) {
+      const [type, paramsStr] = key.split(':');
+      const params = Object.fromEntries(
+        (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string])
+      );
+      const t = type ?? '';
+      if (typeof val === 'number') {
+        const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
+        if (length) vars[`{{${t}_${length}}}`] = val.toFixed(4);
+      } else if (val && typeof val === 'object') {
+        for (const [outKey, outVal] of Object.entries(val)) {
+          vars[`{{${t}_${outKey}}}`] = (outVal as number).toFixed(4);
+        }
+      }
+    }
+  }
+  return vars;
+}
+
+function interpolatePreview(template: string, vars: Record<string, string>): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  let i = 0;
+  let k = 0;
+  while (i < template.length) {
+    if (template[i] === '{' && template[i + 1] === '{') {
+      const end = template.indexOf('}}', i);
+      if (end !== -1) {
+        const varKey = template.slice(i, end + 2);
+        const val    = vars[varKey];
+        parts.push(
+          val && val !== '—'
+            ? <span key={k++} style={{ color: '#00e5c3', fontWeight: 600 }}>{val}</span>
+            : <span key={k++} style={{ color: '#f85149' }}>{varKey}</span>
+        );
+        i = end + 2;
+        continue;
+      }
+    }
+    if (template[i] === '\n') {
+      parts.push(<br key={k++} />);
+      i++;
+    } else {
+      let text = '';
+      while (
+        i < template.length &&
+        template[i] !== '\n' &&
+        !(template[i] === '{' && template[i + 1] === '{')
+      ) {
+        text += template[i++];
+      }
+      if (text) parts.push(<span key={k++} style={{ color: '#e6edf3' }}>{text}</span>);
+    }
+  }
+  return parts;
+}
+
+function buildAvailableVarsList(screener: Screener): string[] {
   const vars = ['{{symbol}}', '{{timeframe}}', '{{open}}', '{{high}}', '{{low}}', '{{close}}', '{{volume}}'];
   for (const ind of screener.indicators) {
-    const t = ind.indicator_type;
+    const t = ind.indicator_type;                                    // ← snake_case
     const p = ind.params as Record<string, number | string>;
     const length = p['length'] ?? p['periodK'] ?? p['fast'] ?? '';
-    if (['ema', 'sma', 'rsi', 'atr'].includes(t)) {
-      if (length) vars.push(`{{${t}_${length}}}`);
+    if (['ema', 'sma', 'rsi', 'atr'].includes(t) && length) {
+      vars.push(`{{${t}_${length}}}`);
     } else if (t === 'macd') {
       vars.push('{{macd_macd}}', '{{macd_signal}}', '{{macd_histogram}}');
     } else if (t === 'bb') {
@@ -64,12 +148,38 @@ function buildAvailableVars(screener: Screener): string[] {
   return vars;
 }
 
-// ── Section header ────────────────────────────────────────────────────────────
+// ── Toggle component ──────────────────────────────────────────────────────────
+
+function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      onClick={() => onChange(!on)}
+      style={{
+        width: '30px', height: '16px', borderRadius: '99px',
+        background: on ? '#00e5c3' : '#30363d',
+        border: 'none', cursor: 'pointer', position: 'relative',
+        flexShrink: 0, transition: 'background 0.2s',
+      }}
+    >
+      <span style={{
+        position: 'absolute', top: '2.5px',
+        width: '11px', height: '11px', borderRadius: '50%',
+        background: '#fff', transition: 'left 0.2s, right 0.2s',
+        ...(on ? { right: '2.5px' } : { left: '2.5px' }),
+      }} />
+    </button>
+  );
+}
+
+// ── Section component ─────────────────────────────────────────────────────────
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mb-6">
-      <p className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)] mb-2">
+    <div style={{ padding: '16px 20px', borderBottom: '1px solid #21262d' }}>
+      <p style={{
+        fontSize: '10px', fontWeight: 700, letterSpacing: '0.12em',
+        textTransform: 'uppercase', color: '#484f58', marginBottom: '12px',
+      }}>
         {title}
       </p>
       {children}
@@ -77,31 +187,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-// ── Toggle row ────────────────────────────────────────────────────────────────
-
-function ToggleRow({
-  label, checked, onChange,
-}: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between py-2">
-      <span className="text-xs text-[var(--text)]">{label}</span>
-      <button
-        onClick={() => onChange(!checked)}
-        className={[
-          'relative w-8 h-4 rounded-full transition-colors duration-200',
-          checked ? 'bg-[var(--accent)]' : 'bg-[var(--border)]',
-        ].join(' ')}
-      >
-        <span className={[
-          'absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform duration-200',
-          checked ? 'translate-x-4' : 'translate-x-0',
-        ].join(' ')} />
-      </button>
-    </div>
-  );
-}
-
-// ── Main panel ────────────────────────────────────────────────────────────────
+// ── Main component ────────────────────────────────────────────────────────────
 
 interface ScreenerDetailPanelProps {
   screener:  Screener | null;
@@ -114,37 +200,26 @@ interface ScreenerDetailPanelProps {
 }
 
 export function ScreenerDetailPanel({
-  screener,
-  values,
-  onClose,
-  onEdit,
-  onToggle,
-  onDelete,
-  onUpdated,
+  screener, values, onClose, onEdit, onToggle, onDelete, onUpdated,
 }: ScreenerDetailPanelProps) {
   const panelRef    = useRef<HTMLDivElement>(null);
-  const [customMsg,      setCustomMsg]      = useState('');
-  const [savingMsg,      setSavingMsg]      = useState(false);
-  const [signals,        setSignals]        = useState<SignalEvent[]>([]);
-  const [loadingSignals, setLoadingSignals] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync local state when screener changes
-  useEffect(() => {
-    if (screener) setCustomMsg(screener.customMessage ?? '');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screener?.id]);
+  const [customMsg,  setCustomMsg]  = useState('');
+  const [savingMsg,  setSavingMsg]  = useState(false);
+  const [signals,    setSignals]    = useState<SignalEvent[]>([]);
+  const [loadingSig, setLoadingSig] = useState(false);
 
-  // Load recent signals when screener changes
+  // Sync when screener changes
   useEffect(() => {
     if (!screener) return;
-    setLoadingSignals(true);
+    setCustomMsg(screener.customMessage ?? '');
+    setLoadingSig(true);
     getScreenerSignals(screener.id, 5)
       .then((r) => setSignals(r.data))
       .catch(() => setSignals([]))
-      .finally(() => setLoadingSignals(false));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screener?.id]);
+      .finally(() => setLoadingSig(false));
+  }, [screener?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close on Escape
   useEffect(() => {
@@ -155,16 +230,15 @@ export function ScreenerDetailPanel({
 
   // Close on outside click
   useEffect(() => {
+    if (!screener) return;
     const handler = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) onClose();
     };
-    if (screener) document.addEventListener('mousedown', handler);
+    document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [screener, onClose]);
 
-  const handleSetting = useCallback(async (
-    patch: Parameters<typeof updateScreener>[1]
-  ) => {
+  const handleSetting = useCallback(async (patch: Parameters<typeof updateScreener>[1]) => {
     if (!screener) return;
     try {
       const updated = await updateScreener(screener.id, patch);
@@ -178,78 +252,93 @@ export function ScreenerDetailPanel({
     debounceRef.current = setTimeout(async () => {
       if (!screener) return;
       setSavingMsg(true);
-      await handleSetting({ custom_message: val || null });
+      await handleSetting({ custom_message: val.trim() || null });
       setSavingMsg(false);
     }, 1000);
   };
 
   if (!screener) return null;
 
-  const ticker    = screener.symbol.replace('USDT', '');
-  const isActive  = screener.enabled;
-  const availVars = buildAvailableVars(screener);
+  const ticker       = screener.symbol.replace('USDT', '');
+  const isActive     = screener.enabled;
+  const previewVars  = buildPreviewVars(screener, values);
+  const availVars    = buildAvailableVarsList(screener);
+  const previewNodes = customMsg.trim() ? interpolatePreview(customMsg, previewVars) : null;
 
   return (
     <>
       {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/40 z-40" />
+      <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 40 }} />
 
       {/* Panel */}
       <div
         ref={panelRef}
-        className="fixed right-0 top-0 h-full w-full max-w-sm bg-[var(--bg)] border-l border-[var(--border)] z-50 flex flex-col shadow-2xl"
+        style={{
+          position: 'fixed', right: 0, top: 0,
+          height: '100%', width: '100%', maxWidth: '360px',
+          background: '#161b22', borderLeft: '1px solid #21262d',
+          zIndex: 50, display: 'flex', flexDirection: 'column',
+          boxShadow: '-8px 0 32px rgba(0,0,0,0.4)',
+        }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)] shrink-0">
-          <div>
-            <p className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)]">
-              Screener Detail
-            </p>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-base font-bold text-[var(--text)]">
-                {ticker}<span className="text-[var(--text-muted)] font-normal text-sm">/USDT</span>
-              </span>
-              <span className="font-mono text-xs bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)] px-1.5 py-0.5 rounded">
-                {screener.timeframe}
-              </span>
+        <div style={{ padding: '18px 20px 16px', borderBottom: '1px solid #21262d', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '20px', fontWeight: 700, color: '#e6edf3', letterSpacing: '-0.01em' }}>
+                  {ticker}
+                  <span style={{ color: '#7d8590', fontWeight: 400, fontSize: '14px' }}>/USDT</span>
+                </span>
+                <span style={{
+                  fontSize: '10px', color: '#7d8590',
+                  background: '#0d1117', border: '1px solid #21262d',
+                  padding: '2px 7px', borderRadius: '4px', fontFamily: 'monospace',
+                }}>
+                  {screener.timeframe}
+                </span>
+              </div>
+              <p style={{ fontSize: '12px', color: '#7d8590', marginTop: '3px' }}>{screener.name}</p>
             </div>
-            {screener.name && (
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">{screener.name}</p>
-            )}
+            <button
+              onClick={onClose}
+              style={{
+                width: '26px', height: '26px', borderRadius: '6px',
+                background: 'transparent', border: '1px solid #21262d',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                color: '#7d8590', cursor: 'pointer',
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] transition-colors"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
         </div>
 
-        {/* Scrollable content */}
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        {/* Scrollable body */}
+        <div style={{ flex: 1, overflowY: 'auto' }}>
 
           {/* Status */}
           <Section title="Status">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className={[
-                  'w-1.5 h-1.5 rounded-full',
-                  isActive
-                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]'
-                    : 'bg-[var(--text-muted)]',
-                ].join(' ')} />
-                <span className={[
-                  'text-sm font-medium',
-                  isActive ? 'text-emerald-400' : 'text-[var(--text-muted)]',
-                ].join(' ')}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                <span style={{
+                  width: '7px', height: '7px', borderRadius: '50%',
+                  background: isActive ? '#3fb950' : '#7d8590', display: 'inline-block',
+                }} />
+                <span style={{ fontSize: '13px', fontWeight: 500, color: isActive ? '#3fb950' : '#7d8590' }}>
                   {isActive ? 'Active' : 'Paused'}
                 </span>
               </div>
               <button
                 onClick={() => onToggle(screener.id)}
-                className="font-mono text-[10px] uppercase tracking-widest px-3 py-1 border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--border-light)] transition-colors"
+                style={{
+                  fontSize: '11px', color: '#7d8590',
+                  background: 'transparent', border: '1px solid #21262d',
+                  borderRadius: '5px', padding: '4px 12px', cursor: 'pointer',
+                }}
               >
                 {isActive ? 'Pause' : 'Resume'}
               </button>
@@ -258,67 +347,79 @@ export function ScreenerDetailPanel({
 
           {/* Conditions */}
           <Section title="Conditions">
-            <div className="space-y-2">
-              {screener.conditions.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)] italic">No conditions</p>
-              ) : screener.conditions.map((cond, i) => (
-                <div key={cond.id} className="flex items-center gap-1.5 flex-wrap">
-                  {i > 0 && (
-                    <span className={[
-                      'text-[9px] font-bold px-1.5 py-0.5 uppercase tracking-wide',
-                      cond.logic_operator === 'OR'
-                        ? 'text-amber-400 bg-amber-400/10'
-                        : 'text-[var(--accent)] bg-[var(--accent-dim)]',
-                    ].join(' ')}>
-                      {cond.logic_operator}
-                    </span>
-                  )}
-                  <span className="text-xs text-[var(--text)]">
-                    {operandLabel(cond.left_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
-                  </span>
-                  <span className="text-xs text-[var(--accent)] font-medium">
-                    {operatorLabel(cond.condition_type)}
-                  </span>
-                  <span className="text-xs text-[var(--text)]">
-                    {operandLabel(cond.right_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
-                  </span>
-                </div>
-              ))}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {screener.conditions.map((cond, i) => {
+                // snake_case: left_operand, right_operand, logic_operator, condition_type
+                const lo = cond.left_operand  as OperandObj;
+                const ro = cond.right_operand as OperandObj;
+                return (
+                  <div key={cond.id}>
+                    {i > 0 && (
+                      <span style={{
+                        display: 'inline-block',
+                        fontSize: '9px', fontWeight: 700, letterSpacing: '0.08em',
+                        padding: '2px 6px', borderRadius: '3px', marginBottom: '4px',
+                        background: cond.logic_operator === 'OR'
+                          ? 'rgba(247,147,26,0.1)' : 'rgba(0,229,195,0.08)',
+                        color: cond.logic_operator === 'OR' ? '#f7931a' : '#00e5c3',
+                      }}>
+                        {cond.logic_operator}
+                      </span>
+                    )}
+                    <div style={{ fontSize: '12px', fontFamily: 'monospace', color: '#c9d1d9' }}>
+                      {operandLabel(lo)}
+                      {' '}
+                      <span style={{ color: '#00e5c3', fontWeight: 600 }}>
+                        {operatorLabel(cond.condition_type)}
+                      </span>
+                      {' '}
+                      {operandLabel(ro)}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </Section>
 
           {/* Indicator Values */}
           {values && Object.keys(values.indicators).length > 0 && (
             <Section title="Indicator Values">
-              <div className="space-y-1.5">
+              <div>
                 {Object.entries(values.indicators).map(([key, val]) => {
                   if (val === null) return null;
                   if (typeof val === 'object') {
                     return Object.entries(val).map(([outKey, outVal]) => (
-                      <div key={`${key}-${outKey}`} className="flex justify-between">
-                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                          {indicatorKeyLabel(key)}
-                          <span className="opacity-60"> · {outKey}</span>
+                      <div key={`${key}-${outKey}`} style={{
+                        display: 'flex', justifyContent: 'space-between',
+                        padding: '5px 0', borderBottom: '1px solid rgba(33,38,45,0.6)',
+                      }}>
+                        <span style={{ fontSize: '12px', color: '#7d8590' }}>
+                          {indicatorKeyLabel(key, outKey)}
                         </span>
-                        <span className="font-mono text-[10px] text-[var(--text)]">
+                        <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#e6edf3', fontWeight: 500 }}>
                           {(outVal as number).toLocaleString('en-US', { maximumFractionDigits: 4 })}
                         </span>
                       </div>
                     ));
                   }
                   return (
-                    <div key={key} className="flex justify-between">
-                      <span className="font-mono text-[10px] text-[var(--text-muted)]">{indicatorKeyLabel(key)}</span>
-                      <span className="font-mono text-[10px] text-[var(--text)]">
+                    <div key={key} style={{
+                      display: 'flex', justifyContent: 'space-between',
+                      padding: '5px 0', borderBottom: '1px solid rgba(33,38,45,0.6)',
+                    }}>
+                      <span style={{ fontSize: '12px', color: '#7d8590' }}>
+                        {indicatorKeyLabel(key)}
+                      </span>
+                      <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#e6edf3', fontWeight: 500 }}>
                         {(val as number).toLocaleString('en-US', { maximumFractionDigits: 4 })}
                       </span>
                     </div>
                   );
                 })}
                 {values.candle && (
-                  <div className="flex justify-between pt-2 border-t border-[var(--border)]">
-                    <span className="font-mono text-[10px] text-[var(--text-muted)]">Close</span>
-                    <span className="font-mono text-[10px] font-semibold text-[var(--accent)]">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+                    <span style={{ fontSize: '12px', color: '#e6edf3' }}>Close</span>
+                    <span style={{ fontSize: '12px', fontFamily: 'monospace', color: '#00e5c3', fontWeight: 600 }}>
                       {values.candle.close.toLocaleString('en-US', { maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -327,90 +428,133 @@ export function ScreenerDetailPanel({
             </Section>
           )}
 
-          {/* Notification Settings */}
+          {/* Notifications */}
           <Section title="Notifications">
-            <ToggleRow
-              label="Enabled"
-              checked={screener.notificationsEnabled !== false}
-              onChange={(v) => void handleSetting({ notifications_enabled: v })}
-            />
-            <div className="border-t border-[var(--border)] my-1" />
-            <ToggleRow
-              label="Indicator Values"
-              checked={screener.showIndicators !== false}
-              onChange={(v) => void handleSetting({ show_indicators: v })}
-            />
-            <ToggleRow
-              label="OHLCV Values"
-              checked={screener.showOhlcv !== false}
-              onChange={(v) => void handleSetting({ show_ohlcv: v })}
-            />
-            <ToggleRow
-              label="Conditions"
-              checked={screener.showConditions !== false}
-              onChange={(v) => void handleSetting({ show_conditions: v })}
-            />
+            <div style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              paddingBottom: '10px', marginBottom: '10px', borderBottom: '1px solid #21262d',
+            }}>
+              <span style={{ fontSize: '13px', color: '#c9d1d9' }}>Enabled</span>
+              <Toggle
+                on={screener.notificationsEnabled !== false}
+                onChange={(v) => void handleSetting({ notifications_enabled: v })}
+              />
+            </div>
+
+            {/* Sub-toggles */}
+            {([
+              { label: 'Indicator Values', key: 'show_indicators', val: screener.showIndicators !== false },
+              { label: 'OHLCV Values',     key: 'show_ohlcv',      val: screener.showOhlcv     !== false },
+              { label: 'Conditions',       key: 'show_conditions', val: screener.showConditions !== false },
+            ] as { label: string; key: string; val: boolean }[]).map(({ label, key, val }) => (
+              <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '5px 0' }}>
+                <span style={{ fontSize: '12px', color: '#7d8590' }}>{label}</span>
+                <Toggle
+                  on={val}
+                  onChange={(v) => void handleSetting({ [key]: v } as Parameters<typeof updateScreener>[1])}
+                />
+              </div>
+            ))}
 
             {/* Custom message */}
-            <div className="mt-3">
-              <div className="flex items-center justify-between mb-1">
-                <p className="font-mono text-[10px] text-[var(--text-muted)] uppercase tracking-widest">Custom message</p>
-                {savingMsg && <span className="font-mono text-[10px] text-[var(--text-muted)]">Saving…</span>}
+            <div style={{ marginTop: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#484f58' }}>
+                  Custom message
+                </span>
+                {savingMsg && <span style={{ fontSize: '10px', color: '#484f58' }}>Saving…</span>}
               </div>
               <textarea
                 value={customMsg}
                 onChange={(e) => handleCustomMsg(e.target.value)}
-                placeholder={`{{symbol}} signal at {{close}}…`}
+                placeholder="{{symbol}} signal at {{close}}…"
                 rows={3}
-                className="w-full px-3 py-2 font-mono text-[10px] rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] outline-none resize-none"
+                style={{
+                  width: '100%', background: '#0d1117',
+                  border: '1px solid #21262d', borderRadius: '5px',
+                  padding: '8px 10px', fontSize: '12px',
+                  fontFamily: 'monospace', color: '#00e5c3',
+                  lineHeight: '1.5', resize: 'none', outline: 'none',
+                  boxSizing: 'border-box',
+                }}
               />
-              <p className="font-mono text-[10px] text-[var(--text-faint)] mt-1 leading-relaxed">
-                {availVars.slice(0, 6).join(' ')}
-                {availVars.length > 6 && ` +${availVars.length - 6} more`}
+              <p style={{ fontSize: '10px', color: '#3d444d', marginTop: '4px', lineHeight: '1.6' }}>
+                {availVars.slice(0, 5).join(' ')}
+                {availVars.length > 5 && ` +${availVars.length - 5} more`}
               </p>
+              {customMsg.trim() && (
+                <div style={{ marginTop: '10px' }}>
+                  <span style={{
+                    fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em',
+                    textTransform: 'uppercase', color: '#484f58',
+                    display: 'block', marginBottom: '5px',
+                  }}>
+                    Preview
+                  </span>
+                  <div style={{
+                    background: '#0d1117', border: '1px solid #21262d',
+                    borderRadius: '5px', padding: '8px 10px',
+                    fontSize: '12px', lineHeight: '1.7', fontFamily: 'monospace',
+                  }}>
+                    {previewNodes}
+                  </div>
+                </div>
+              )}
             </div>
           </Section>
 
           {/* Signal History */}
           <Section title="Signal History">
-            {loadingSignals ? (
-              <div className="font-mono text-[10px] text-[var(--text-muted)]">Loading…</div>
+            {loadingSig ? (
+              <p style={{ fontSize: '11px', color: '#484f58', fontFamily: 'monospace' }}>Loading…</p>
             ) : signals.length === 0 ? (
-              <p className="font-mono text-[11px] text-[var(--text-muted)] italic">No signals yet</p>
+              <p style={{ fontSize: '12px', color: '#484f58', fontStyle: 'italic' }}>No signals yet</p>
             ) : (
-              <div className="space-y-0">
+              <div>
                 {signals.map((sig) => (
-                  <div key={sig.id} className="flex items-start gap-2.5 py-2.5 border-b border-[var(--border)] last:border-0">
-                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-1.5 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-mono text-[11px] text-[var(--text)]">
-                        {new Date(sig.candleCloseTime).toLocaleString('id-ID', {
-                          day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
-                          timeZone: 'Asia/Jakarta',
-                        })}
-                      </p>
-                      <p className="font-mono text-[10px] text-[var(--text-muted)] mt-0.5">
-                        Close {sig.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}
-                      </p>
+                  <div key={sig.id} style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: '7px 0', borderBottom: '1px solid rgba(33,38,45,0.5)',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{
+                        width: '5px', height: '5px', borderRadius: '50%',
+                        background: '#00e5c3', display: 'inline-block', flexShrink: 0,
+                      }} />
+                      <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#7d8590' }}>
+                        {formatTime(sig.candleCloseTime)}
+                      </span>
                     </div>
+                    <span style={{ fontSize: '11px', fontFamily: 'monospace', color: '#e6edf3', fontWeight: 500 }}>
+                      {sig.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                    </span>
                   </div>
                 ))}
               </div>
             )}
           </Section>
+
         </div>
 
-        {/* Footer actions */}
-        <div className="shrink-0 border-t border-[var(--border)] px-5 py-4 flex items-center justify-between">
+        {/* Footer */}
+        <div style={{
+          padding: '14px 20px', borderTop: '1px solid #21262d',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          background: '#0d1117', flexShrink: 0,
+        }}>
           <button
             onClick={() => { onDelete(screener.id); onClose(); }}
-            className="font-mono text-[10px] uppercase tracking-widest text-[var(--danger)] hover:text-red-300 transition-colors"
+            style={{ fontSize: '12px', color: '#f85149', background: 'transparent', border: 'none', cursor: 'pointer', fontWeight: 500 }}
           >
-            Delete
+            Delete screener
           </button>
           <button
             onClick={() => { onEdit(screener); onClose(); }}
-            className="font-mono text-[10px] uppercase tracking-widest px-4 py-2 border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-dim)] transition-colors"
+            style={{
+              fontSize: '12px', color: '#0d1117', background: '#00e5c3',
+              border: 'none', borderRadius: '6px', padding: '7px 16px',
+              cursor: 'pointer', fontWeight: 700, letterSpacing: '0.04em',
+            }}
           >
             Edit Screener
           </button>
