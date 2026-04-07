@@ -158,31 +158,26 @@ export default function ScreenerPage() {
     <>
       <Topbar
         title="Screener"
-        subtitle={
-          loading ? 'Loading…'
-          : error   ? 'Backend offline'
-          : `${activeCount} active · ${screeners.length} total`
-        }
         actions={
-          <div className="flex items-center gap-3">
-            {!loading && !error && (
-              <div className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                {lastUpdated && (
-                  <span>
-                    {lastUpdated.toLocaleTimeString('id-ID', {
-                      hour: '2-digit', minute: '2-digit', second: '2-digit',
-                    })}
-                  </span>
-                )}
-              </div>
-            )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <button
               onClick={() => setShowHistory(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)] border border-[var(--border)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
+              style={{
+                background: 'transparent',
+                border: '1px solid #30363d',
+                borderRadius: '6px',
+                color: '#c9d1d9',
+                fontSize: '12px',
+                fontWeight: 600,
+                padding: '7px 14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
             >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" strokeLinecap="round" strokeLinejoin="round" />
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
               History
             </button>
@@ -211,7 +206,7 @@ export default function ScreenerPage() {
         }
       />
 
-      <div className="p-6">
+      <div style={{ padding: '16px 20px' }}>
         {/* Filter tabs */}
         <div style={{ display: 'flex', gap: '6px', marginBottom: '16px' }}>
           {(['all', 'active', 'paused'] as FilterTab[]).map((tab) => {
