@@ -97,9 +97,9 @@ const TIMEZONES = [
 ];
 
 const PAIRS = [
-  { symbol: 'BTCUSDT', label: 'BTC/USDT', name: 'Bitcoin',  dot: 'bg-amber-400'  },
-  { symbol: 'ETHUSDT', label: 'ETH/USDT', name: 'Ethereum', dot: 'bg-sky-400'    },
-  { symbol: 'SOLUSDT', label: 'SOL/USDT', name: 'Solana',   dot: 'bg-purple-400' },
+  { symbol: 'BTCUSDT', label: 'BTC/USDT', name: 'Bitcoin',  color: '#f7931a' },
+  { symbol: 'ETHUSDT', label: 'ETH/USDT', name: 'Ethereum', color: '#627eea' },
+  { symbol: 'SOLUSDT', label: 'SOL/USDT', name: 'Solana',   color: '#9945ff' },
 ];
 
 const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
@@ -151,6 +151,54 @@ function fmtVol(v: number): string {
   if (v >= 1_000_000)     return `${(v / 1_000_000).toFixed(2)}M`;
   if (v >= 1_000)         return `${(v / 1_000).toFixed(2)}K`;
   return v.toFixed(2);
+}
+
+/** Format timezone label "(UTC+7) Jakarta" → "UTC+7 · Jakarta" */
+function fmtTimezone(label: string): string {
+  const m = label.match(/^\(UTC([^)]*)\)\s*(.+)$/);
+  return m ? `UTC${m[1]} · ${m[2]}` : label;
+}
+
+// ─── IndicatorChip ────────────────────────────────────────────────────────────
+
+function IndicatorChip({
+  label, color, onRemove,
+}: { label: string; color: string; onRemove: () => void }) {
+  const [hovered, setHovered] = useState(false);
+  const [xHovered, setXHovered] = useState(false);
+  return (
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => { setHovered(false); setXHovered(false); }}
+      style={{
+        display: 'flex', alignItems: 'center', gap: '5px',
+        background: '#161b22',
+        border: `1px solid ${hovered ? '#30363d' : '#21262d'}`,
+        borderRadius: '5px', padding: '3px 8px', height: '24px',
+        fontFamily: 'monospace', fontSize: '11px',
+        color: hovered ? '#e6edf3' : '#7d8590',
+        cursor: 'default', flexShrink: 0,
+        transition: 'border-color 0.12s, color 0.12s',
+      }}
+    >
+      <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: color, flexShrink: 0 }} />
+      {label}
+      {hovered && (
+        <button
+          onClick={(e) => { e.stopPropagation(); onRemove(); }}
+          onMouseEnter={() => setXHovered(true)}
+          onMouseLeave={() => setXHovered(false)}
+          style={{
+            background: 'none', border: 'none', cursor: 'pointer',
+            fontSize: '10px', color: xHovered ? '#f85149' : '#3d444d',
+            padding: '0 0 0 2px', lineHeight: 1, transition: 'color 0.12s',
+          }}
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ChartSkeleton() {
@@ -242,50 +290,75 @@ export default function ChartPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const activePair = PAIRS.find((p) => p.symbol === symbol);
+  const tzLabel    = TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone;
+
   return (
-    <div className="flex flex-col h-full bg-[var(--bg)] text-[var(--text)]">
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#0d1117', color: '#e6edf3' }}>
 
-      {/* ── Toolbar ──────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)] shrink-0 flex-wrap">
+      {/* ── Topbar ───────────────────────────────────────────────────────── */}
+      <div style={{
+        height: '44px', display: 'flex', alignItems: 'center',
+        padding: '0 12px', borderBottom: '1px solid #21262d',
+        background: '#161b22', flexShrink: 0, gap: '8px',
+      }}>
 
-        {/* Asset picker */}
-        <div ref={pickerWrapperRef} className="relative">
+        {/* 1. Asset selector pill */}
+        <div ref={pickerWrapperRef} style={{ position: 'relative' }}>
           <button
             onClick={() => setPickerOpen((v) => !v)}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
-              pickerOpen ? 'bg-white/10 text-[var(--text)]' : 'text-[var(--text)] hover:bg-white/5'
-            }`}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '6px',
+              background: '#1c2128', border: '1px solid #30363d',
+              borderRadius: '6px', height: '30px', padding: '0 10px',
+              cursor: 'pointer',
+            }}
           >
-            <span className={`w-2 h-2 rounded-full shrink-0 ${PAIRS.find((p) => p.symbol === symbol)?.dot ?? 'bg-slate-400'}`} />
-            {PAIRS.find((p) => p.symbol === symbol)?.label ?? symbol}
+            <span style={{
+              width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0,
+              background: activePair?.color ?? '#7d8590',
+            }} />
+            <span style={{ fontSize: '13px', fontWeight: 600, color: '#e6edf3' }}>
+              {activePair?.label ?? symbol}
+            </span>
             <svg
-              className={`w-3 h-3 text-[var(--text-muted)] transition-transform ${pickerOpen ? 'rotate-180' : ''}`}
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+              width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7d8590" strokeWidth="2.5"
+              style={{ transform: pickerOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
             >
-              <polyline points="6 9 12 15 18 9" />
+              <polyline points="6 9 12 15 18 9"/>
             </svg>
           </button>
 
           {pickerOpen && (
-            <div className="absolute left-0 top-full mt-1 z-30 w-44 rounded-lg border border-[var(--border)] bg-[#111118] shadow-xl py-1">
+            <div style={{
+              position: 'absolute', left: 0, top: 'calc(100% + 4px)', zIndex: 30,
+              background: '#111118', border: '1px solid #21262d', borderRadius: '8px',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.5)', padding: '4px 0', minWidth: '176px',
+            }}>
               {PAIRS.map((p) => (
                 <button
                   key={p.symbol}
                   onClick={() => { setSymbol(p.symbol); setPickerOpen(false); }}
-                  className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${
-                    symbol === p.symbol
-                      ? 'bg-[var(--accent-dim)] text-[var(--text)]'
-                      : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
-                  }`}
+                  style={{
+                    width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                    padding: '8px 12px', background: symbol === p.symbol ? 'rgba(0,229,195,0.08)' : 'transparent',
+                    border: 'none', cursor: 'pointer', textAlign: 'left',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)';
+                  }}
+                  onMouseLeave={(e) => {
+                    if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+                  }}
                 >
-                  <span className={`w-2 h-2 rounded-full shrink-0 ${p.dot}`} />
+                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color, flexShrink: 0 }} />
                   <div>
-                    <div className="text-xs font-semibold leading-tight">{p.label}</div>
-                    <div className="text-[10px] text-[var(--text-muted)] leading-tight">{p.name}</div>
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#e6edf3', lineHeight: '1.2' }}>{p.label}</div>
+                    <div style={{ fontSize: '10px', color: '#7d8590', lineHeight: '1.2' }}>{p.name}</div>
                   </div>
                   {symbol === p.symbol && (
-                    <svg className="ml-auto w-3 h-3 text-[var(--accent)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <polyline points="20 6 9 17 4 12" />
+                    <svg style={{ marginLeft: 'auto', flexShrink: 0 }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00e5c3" strokeWidth="2.5">
+                      <polyline points="20 6 9 17 4 12"/>
                     </svg>
                   )}
                 </button>
@@ -294,74 +367,132 @@ export default function ChartPage() {
           )}
         </div>
 
-        <div className="w-px h-5 bg-[var(--border)]" />
-
-        {/* Timeframe picker */}
-        <div className="flex gap-1">
+        {/* 2. Timeframe group pill */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '2px',
+          background: '#1c2128', border: '1px solid #30363d',
+          borderRadius: '6px', height: '30px', padding: '2px',
+        }}>
           {TIMEFRAMES.map((tf) => (
             <button
               key={tf}
               onClick={() => setTimeframe(tf)}
-              className={`px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
-                timeframe === tf
-                  ? 'bg-white/10 text-[var(--text)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5'
-              }`}
+              style={{
+                fontSize: '12px', fontWeight: timeframe === tf ? 600 : 500,
+                color: timeframe === tf ? '#0d1117' : '#7d8590',
+                background: timeframe === tf ? '#00e5c3' : 'transparent',
+                border: 'none', borderRadius: '4px', height: '22px',
+                padding: '0 8px', cursor: 'pointer', transition: 'all 0.12s',
+              }}
             >
               {tf}
             </button>
           ))}
         </div>
 
-        <div className="w-px h-5 bg-[var(--border)]" />
+        {/* 3. Vertical divider */}
+        <div style={{ width: '1px', height: '20px', background: '#21262d', flexShrink: 0 }} />
 
-        {/* Timezone selector */}
-        <div ref={tzWrapperRef} className="relative">
+        {/* 4. OHLCV row */}
+        {displayCandle && (() => {
+          const { open, high, low, close, volume } = displayCandle;
+          const change    = close - open;
+          const changePct = open !== 0 ? (change / open) * 100 : 0;
+          const isUp      = close >= open;
+          const sign      = isUp ? '+' : '';
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'monospace', fontSize: '12px' }}>
+              <span>
+                <span style={{ fontSize: '11px', color: '#7d8590' }}>O </span>
+                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(open)}</span>
+              </span>
+              <span>
+                <span style={{ fontSize: '11px', color: '#7d8590' }}>H </span>
+                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(high)}</span>
+              </span>
+              <span>
+                <span style={{ fontSize: '11px', color: '#7d8590' }}>L </span>
+                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(low)}</span>
+              </span>
+              <span>
+                <span style={{ fontSize: '11px', color: '#7d8590' }}>C </span>
+                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(close)}</span>
+              </span>
+              <span>
+                <span style={{ fontSize: '11px', color: '#7d8590' }}>V </span>
+                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmtVol(volume)}</span>
+              </span>
+              <span style={{
+                background: isUp ? '#1a2e1a' : '#2e1a1a',
+                border: `1px solid ${isUp ? '#3fb950' : '#f85149'}`,
+                borderRadius: '4px', padding: '2px 7px',
+                fontSize: '11px', fontWeight: 600,
+                color: isUp ? '#3fb950' : '#f85149',
+              }}>
+                {sign}{fmt(change)} ({sign}{changePct.toFixed(2)}%)
+              </span>
+            </div>
+          );
+        })()}
+
+        {/* Right section */}
+        {/* 5. Timezone pill */}
+        <div ref={tzWrapperRef} style={{ position: 'relative', marginLeft: 'auto' }}>
           <button
             onClick={() => setTzOpen((v) => !v)}
-            className={`flex items-center gap-1.5 px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
-              tzOpen
-                ? 'border-[var(--accent)] text-[var(--text)] bg-white/5'
-                : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5'
-            }`}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '5px',
+              background: '#1c2128',
+              border: `1px solid ${tzOpen ? '#00e5c3' : '#30363d'}`,
+              borderRadius: '6px', height: '26px', padding: '0 8px',
+              fontSize: '11px', color: tzOpen ? '#e6edf3' : '#7d8590',
+              cursor: 'pointer',
+            }}
           >
-            <svg className="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-              <path d="M2 12h20" />
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+              <path d="M2 12h20"/>
             </svg>
-            <span className="max-w-[120px] truncate">
-              {TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone}
+            <span style={{ maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {fmtTimezone(tzLabel)}
             </span>
-            <svg
-              className={`w-3 h-3 text-[var(--text-muted)] transition-transform shrink-0 ${tzOpen ? 'rotate-180' : ''}`}
-              viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
           </button>
 
           {tzOpen && (
-            <div
-              className="absolute left-0 top-full mt-1 z-40 rounded-lg border border-[var(--border)] bg-[#111118] shadow-xl py-1"
-              style={{ minWidth: '200px', maxHeight: '320px', overflowY: 'auto' }}
-            >
+            <div style={{
+              position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 40,
+              background: '#111118', border: '1px solid #21262d', borderRadius: '8px',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.5)', padding: '4px 0',
+              minWidth: '200px', maxHeight: '320px', overflowY: 'auto',
+            }}>
               {TIMEZONES.map((tz) => (
                 <button
                   key={tz.label}
                   onClick={() => { setTimezone(tz.value); setTzOpen(false); }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
-                    timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label
-                      ? 'bg-[var(--accent-dim)] text-[var(--text)]'
-                      : timezone === tz.value
-                        ? 'bg-[var(--accent-dim)] text-[var(--text-muted)]'
-                        : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
-                  }`}
+                  style={{
+                    width: '100%', display: 'flex', alignItems: 'center',
+                    justifyContent: 'space-between', gap: '8px',
+                    padding: '6px 12px',
+                    background: timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label
+                      ? 'rgba(0,229,195,0.08)' : 'transparent',
+                    border: 'none', cursor: 'pointer', textAlign: 'left',
+                    fontSize: '12px', color: '#7d8590',
+                  }}
+                  onMouseEnter={(e) => {
+                    (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)';
+                    (e.currentTarget as HTMLButtonElement).style.color = '#e6edf3';
+                  }}
+                  onMouseLeave={(e) => {
+                    const isActive = timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label;
+                    (e.currentTarget as HTMLButtonElement).style.background = isActive ? 'rgba(0,229,195,0.08)' : 'transparent';
+                    (e.currentTarget as HTMLButtonElement).style.color = '#7d8590';
+                  }}
                 >
-                  <span className="truncate">{tz.label}</span>
-                  {timezone === tz.value && (
-                    <svg className="w-3 h-3 text-[var(--accent)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <polyline points="20 6 9 17 4 12" />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tz.label}</span>
+                  {timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label && (
+                    <svg style={{ flexShrink: 0 }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00e5c3" strokeWidth="2.5">
+                      <polyline points="20 6 9 17 4 12"/>
                     </svg>
                   )}
                 </button>
@@ -370,172 +501,113 @@ export default function ChartPage() {
           )}
         </div>
 
-        {/* Fit to screen */}
-        <button
-          onClick={() => setFitTrigger((n) => n + 1)}
-          title="Fit all data to screen"
-          className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 transition-colors"
-        >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
-          </svg>
-        </button>
-
-        {/* OHLCV display */}
-        {displayCandle && (() => {
-          const { open, high, low, close, volume } = displayCandle;
-          const change    = close - open;
-          const changePct = open !== 0 ? (change / open) * 100 : 0;
-          const isUp      = close >= open;
-          const sign      = isUp ? '+' : '';
-          const clrC      = isUp ? 'text-green-400' : 'text-red-400';
-          const clrChg    = isUp ? 'text-green-400' : 'text-red-400';
-          return (
-            <div className="flex items-center gap-3 text-xs tabular-nums text-[var(--text)]">
-              <span>
-                <span className="text-[var(--text-muted)] mr-0.5">O</span>{fmt(open)}
-              </span>
-              <span>
-                <span className="text-[var(--text-muted)] mr-0.5">H</span>
-                <span className="text-green-400">{fmt(high)}</span>
-              </span>
-              <span>
-                <span className="text-[var(--text-muted)] mr-0.5">L</span>
-                <span className="text-red-400">{fmt(low)}</span>
-              </span>
-              <span>
-                <span className="text-[var(--text-muted)] mr-0.5">C</span>
-                <span className={clrC}>{fmt(close)}</span>
-              </span>
-              <span>
-                <span className="text-[var(--text-muted)] mr-0.5">V</span>{fmtVol(volume)}
-              </span>
-              <span className={clrChg}>
-                {sign}{fmt(change)}&nbsp;({sign}{changePct.toFixed(2)}%)
-              </span>
-            </div>
-          );
-        })()}
-
-        {/* Refresh — ml-auto to push right */}
+        {/* 6. Refresh icon button */}
         <button
           onClick={() => void load()}
-          className="ml-auto p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5 transition-colors"
           title="Refresh"
+          style={{
+            width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: '#1c2128', border: '1px solid #30363d', borderRadius: '5px',
+            color: '#7d8590', cursor: 'pointer', flexShrink: 0,
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLButtonElement).style.background = '#21262d';
+            (e.currentTarget as HTMLButtonElement).style.color = '#e6edf3';
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLButtonElement).style.background = '#1c2128';
+            (e.currentTarget as HTMLButtonElement).style.color = '#7d8590';
+          }}
         >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" />
-            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/>
           </svg>
         </button>
       </div>
 
-      {/* ── Main row: left panel + chart ──────────────────────────────── */}
-      <div className="flex flex-1 overflow-hidden min-h-0">
+      {/* ── Indicator bar ─────────────────────────────────────────────────── */}
+      <div style={{
+        height: '36px', display: 'flex', alignItems: 'center',
+        padding: '0 12px', borderBottom: '1px solid #21262d',
+        background: '#0d1117', flexShrink: 0, gap: '6px',
+      }}>
+        <span style={{
+          fontSize: '11px', fontWeight: 600, color: '#3d444d',
+          letterSpacing: '0.5px', textTransform: 'uppercase',
+          marginRight: '4px', flexShrink: 0,
+        }}>
+          Indicators
+        </span>
 
-        {/* Left indicators panel */}
-        <div className="w-44 shrink-0 border-r border-[var(--border)] flex flex-col bg-[var(--surface)] overflow-hidden">
-          <div className="px-3 pt-4 pb-2">
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)]">
-                Indicators
-              </span>
+        {indicators.map((ind) => (
+          <IndicatorChip
+            key={ind.id}
+            label={formatLabel(ind)}
+            color={formatColor(ind)}
+            onRemove={() => setIndicators(indicators.filter((i) => i.id !== ind.id))}
+          />
+        ))}
+
+        <button
+          onClick={() => setModalOpen(true)}
+          style={{
+            display: 'flex', alignItems: 'center',
+            background: 'transparent', border: '1px dashed #30363d',
+            borderRadius: '5px', padding: '3px 10px', height: '24px',
+            fontSize: '11px', color: '#7d8590', cursor: 'pointer',
+            gap: '4px', flexShrink: 0,
+          }}
+          onMouseEnter={(e) => {
+            (e.currentTarget as HTMLButtonElement).style.borderColor = '#00e5c3';
+            (e.currentTarget as HTMLButtonElement).style.color = '#00e5c3';
+          }}
+          onMouseLeave={(e) => {
+            (e.currentTarget as HTMLButtonElement).style.borderColor = '#30363d';
+            (e.currentTarget as HTMLButtonElement).style.color = '#7d8590';
+          }}
+        >
+          + Add indicator
+        </button>
+      </div>
+
+      {/* ── Chart area ────────────────────────────────────────────────────── */}
+      <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+        {error && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
+            <div style={{ textAlign: 'center' }}>
+              <p style={{ color: '#f85149', fontSize: '14px', marginBottom: '8px' }}>{error}</p>
               <button
-                onClick={() => setModalOpen(true)}
-                className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent-dim)] transition-colors"
+                onClick={() => void load()}
+                style={{ fontSize: '12px', color: '#00e5c3', background: 'none', border: 'none', cursor: 'pointer' }}
               >
-                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                Add
+                Retry
               </button>
             </div>
-
-            {indicators.length === 0 ? (
-              <p className="font-mono text-[11px] text-[var(--text-muted)] italic px-1">No indicators</p>
-            ) : (
-              <ul className="space-y-0.5">
-                {indicators.map((ind) => {
-                  const hidden = visibility[ind.id] === false;
-                  const color  = formatColor(ind);
-                  const label  = formatLabel(ind);
-                  return (
-                    <li
-                      key={ind.id}
-                      className="flex items-center gap-2 px-1 py-1.5 rounded hover:bg-[var(--surface-2)] group transition-colors"
-                    >
-                      <span
-                        className={['w-2 h-2 rounded-full shrink-0 transition-opacity', hidden ? 'opacity-25' : ''].join(' ')}
-                        style={{ background: color }}
-                      />
-                      <span className={['flex-1 text-xs truncate transition-colors', hidden ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text)]'].join(' ')}>
-                        {label}
-                      </span>
-                      <button
-                        onClick={() => toggleVisibility(ind.id)}
-                        className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] transition-all"
-                      >
-                        {hidden ? (
-                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-                            <line x1="1" y1="1" x2="23" y2="23" />
-                          </svg>
-                        ) : (
-                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                            <circle cx="12" cy="12" r="3" />
-                          </svg>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
           </div>
-        </div>
+        )}
 
-        {/* Chart area */}
-        <div className="flex-1 relative min-h-0">
-          {error && (
-            <div className="absolute inset-0 flex items-center justify-center z-10">
-              <div className="text-center space-y-2">
-                <p className="text-red-400 text-sm">{error}</p>
-                <button
-                  onClick={() => void load()}
-                  className="text-xs text-[var(--accent)] hover:underline"
-                >
-                  Retry
-                </button>
-              </div>
-            </div>
-          )}
+        {loading && !error && (
+          <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
+            <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+          </div>
+        )}
 
-          {loading && !error && (
-            <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
-              <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
-            </div>
-          )}
+        {!error && candles.length > 0 && (
+          <CandleChart
+            candles={candles}
+            indicators={visibleIndicators}
+            timezone={timezone}
+            fitTrigger={fitTrigger}
+            onCrosshairMove={setHoveredCandle}
+          />
+        )}
 
-          {!error && candles.length > 0 && (
-            <CandleChart
-              candles={candles}
-              indicators={visibleIndicators}
-              timezone={timezone}
-              fitTrigger={fitTrigger}
-              onCrosshairMove={setHoveredCandle}
-            />
-          )}
-
-          {!loading && !error && candles.length === 0 && (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <p className="text-[var(--text-muted)] text-sm">
-                No candle data yet — backfill may still be running
-              </p>
-            </div>
-          )}
-        </div>
+        {!loading && !error && candles.length === 0 && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <p style={{ color: '#7d8590', fontSize: '14px' }}>No candle data yet — backfill may still be running</p>
+          </div>
+        )}
       </div>
 
       <IndicatorModal
