@@ -91,6 +91,18 @@ function indicatorChipLabel(ind: IndicatorRow): string {
   return length ? `${def.label} ${length}` : def.label;
 }
 
+function matchIndicatorId(indKey: string | undefined, indRows: IndicatorRow[]): string {
+  if (!indKey) return '';
+  for (const row of indRows) {
+    const rowKey = row.type + ':' + Object.entries(row.params)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join(',');
+    if (rowKey === indKey) return row.id;
+  }
+  return '';
+}
+
 function indicatorKey(ind: IndicatorRow): string {
   return ind.type + ':' + Object.entries(ind.params)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -458,7 +470,9 @@ export function CreateScreenerModal({ open, onClose, initialData, onCreated, onU
 
         const mapOp = (op: typeof lo): OperandState => ({
           type:      op.ohlcv ? 'ohlcv' : op.value !== undefined ? 'value' : 'indicator',
-          indId:     '',
+          indId:     (!op.ohlcv && op.value === undefined)
+                       ? matchIndicatorId(op.indicator, inds)
+                       : '',
           indOutput: op.output ?? '',
           ohlcv:     op.ohlcv  ?? 'close',
           value:     String(op.value ?? '0'),
