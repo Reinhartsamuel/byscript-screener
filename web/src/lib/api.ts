@@ -94,6 +94,37 @@ export async function getScreenerValues(id: number): Promise<ScreenerValues> {
   return res.json() as Promise<ScreenerValues>;
 }
 
+// ─── Signal history ───────────────────────────────────────────────────────────
+
+export interface SignalEvent {
+  id:              number;
+  screenerId:      number | null;
+  screenerName:    string | null;
+  symbol:          string;
+  timeframe:       string;
+  signalType:      string;
+  candleOpenTime:  number;
+  candleCloseTime: number;
+  price:           number;
+  indicatorValues: Record<string, number | Record<string, number>>;
+  ohlcvValues:     Record<string, number>;
+  createdAt:       string;
+}
+
+export interface SignalsPage {
+  total: number;
+  data:  SignalEvent[];
+}
+
+export async function getSignals(limit = 50, offset = 0): Promise<SignalsPage> {
+  const res = await fetch(
+    `/api/backend/screeners/signals?limit=${limit}&offset=${offset}`,
+    { cache: 'no-store', headers: authHeaders() },
+  );
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<SignalsPage>;
+}
+
 // ─── SSE subscription ─────────────────────────────────────────────────────────
 
 export function subscribeToCandles(

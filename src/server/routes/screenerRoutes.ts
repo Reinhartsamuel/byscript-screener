@@ -4,8 +4,78 @@ import { fetchCandles } from '../../persistence/repositories/candleRepo';
 import { IndicatorRegistry } from '../../engine/indicators/IndicatorRegistry';
 import type { IndicatorValue } from '../../engine/indicators/IndicatorBase';
 import { logger } from '../../utils/logger';
+import { query } from '../../persistence/db';
 
 const router = Router();
+
+/** GET /screeners/signals — paginated signal history for the logged-in user */
+router.get('/signals', async (req: Request, res: Response) => {
+  try {
+    const limit  = Math.min(parseInt(req.query['limit']  as string ?? '50', 10) || 50, 200);
+    const offset = parseInt(req.query['offset'] as string ?? '0', 10) || 0;
+
+    const userScreeners = await screenerConfigRepo.listFullByUser(req.user!.id);
+    if (userScreeners.length === 0) {
+      res.json({ total: 0, data: [] });
+      return;
+    }
+
+    const ids          = userScreeners.map((s) => s.id);
+    const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
+
+    const rows = await query<{
+      id:                string;
+      screener_id:       number | null;
+      symbol:            string;
+      timeframe:         string;
+      signal_type:       string;
+      candle_open_time:  string;
+      candle_close_time: string;
+      price:             string;
+      event_key:         string;
+      indicator_values:  Record<string, unknown> | null;
+      ohlcv_values:      Record<string, unknown> | null;
+      created_at:        string;
+      total_count:       string;
+    }>(
+      `SELECT
+         e.id, e.screener_id, e.symbol, e.timeframe, e.signal_type,
+         e.candle_open_time, e.candle_close_time,
+         e.price, e.event_key, e.indicator_values, e.ohlcv_values,
+         e.created_at,
+         COUNT(*) OVER () AS total_count
+       FROM screener_signal_events e
+       WHERE e.screener_id IN (${placeholders})
+       ORDER BY e.created_at DESC
+       LIMIT $${ids.length + 1} OFFSET $${ids.length + 2}`,
+      [...ids, limit, offset],
+    );
+
+    const total       = rows.length > 0 ? parseInt(rows[0]!.total_count, 10) : 0;
+    const screenerMap = new Map(userScreeners.map((s) => [s.id, s.name ?? `${s.symbol} ${s.timeframe}`]));
+
+    res.json({
+      total,
+      data: rows.map((r) => ({
+        id:              Number(r.id),
+        screenerId:      r.screener_id,
+        screenerName:    r.screener_id ? (screenerMap.get(r.screener_id) ?? null) : null,
+        symbol:          r.symbol,
+        timeframe:       r.timeframe,
+        signalType:      r.signal_type,
+        candleOpenTime:  new Date(r.candle_open_time).getTime(),
+        candleCloseTime: new Date(r.candle_close_time).getTime(),
+        price:           parseFloat(r.price),
+        indicatorValues: r.indicator_values ?? {},
+        ohlcvValues:     r.ohlcv_values ?? {},
+        createdAt:       r.created_at,
+      })),
+    });
+  } catch (err) {
+    logger.error('[ScreenerRoutes] GET /screeners/signals error:', err);
+    res.status(500).json({ error: 'Failed to fetch signals' });
+  }
+});
 
 /** GET /screeners — list all screeners (full) for the logged-in user */
 router.get('/', async (req: Request, res: Response) => {
