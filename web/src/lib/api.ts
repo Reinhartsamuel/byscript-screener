@@ -125,6 +125,18 @@ export async function getSignals(limit = 50, offset = 0): Promise<SignalsPage> {
   return res.json() as Promise<SignalsPage>;
 }
 
+export async function getScreenerSignals(
+  screenerId: number,
+  limit = 5,
+): Promise<SignalsPage> {
+  const res = await fetch(
+    `/api/backend/screeners/signals?screener_id=${screenerId}&limit=${limit}`,
+    { cache: 'no-store', headers: authHeaders() },
+  );
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json() as Promise<SignalsPage>;
+}
+
 // ─── SSE subscription ─────────────────────────────────────────────────────────
 
 export function subscribeToCandles(

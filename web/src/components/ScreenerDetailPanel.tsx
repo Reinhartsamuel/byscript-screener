@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import type { Screener, ScreenerValues } from '@/lib/api';
-import { updateScreener } from '@/lib/api';
+import type { Screener, ScreenerValues, SignalEvent } from '@/lib/api';
+import { updateScreener, getScreenerSignals } from '@/lib/api';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -69,7 +69,7 @@ function buildAvailableVars(screener: Screener): string[] {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-6">
-      <p className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2">
+      <p className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)] mb-2">
         {title}
       </p>
       {children}
@@ -89,7 +89,7 @@ function ToggleRow({
         onClick={() => onChange(!checked)}
         className={[
           'relative w-8 h-4 rounded-full transition-colors duration-200',
-          checked ? 'bg-indigo-600' : 'bg-[var(--border)]',
+          checked ? 'bg-[var(--accent)]' : 'bg-[var(--border)]',
         ].join(' ')}
       >
         <span className={[
@@ -123,13 +123,26 @@ export function ScreenerDetailPanel({
   onUpdated,
 }: ScreenerDetailPanelProps) {
   const panelRef    = useRef<HTMLDivElement>(null);
-  const [customMsg,  setCustomMsg]  = useState('');
-  const [savingMsg,  setSavingMsg]  = useState(false);
+  const [customMsg,      setCustomMsg]      = useState('');
+  const [savingMsg,      setSavingMsg]      = useState(false);
+  const [signals,        setSignals]        = useState<SignalEvent[]>([]);
+  const [loadingSignals, setLoadingSignals] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sync local state when screener changes
   useEffect(() => {
     if (screener) setCustomMsg(screener.customMessage ?? '');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screener?.id]);
+
+  // Load recent signals when screener changes
+  useEffect(() => {
+    if (!screener) return;
+    setLoadingSignals(true);
+    getScreenerSignals(screener.id, 5)
+      .then((r) => setSignals(r.data))
+      .catch(() => setSignals([]))
+      .finally(() => setLoadingSignals(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screener?.id]);
 
@@ -172,8 +185,8 @@ export function ScreenerDetailPanel({
 
   if (!screener) return null;
 
-  const ticker   = screener.symbol.replace('USDT', '');
-  const isActive = screener.enabled;
+  const ticker    = screener.symbol.replace('USDT', '');
+  const isActive  = screener.enabled;
   const availVars = buildAvailableVars(screener);
 
   return (
@@ -189,7 +202,10 @@ export function ScreenerDetailPanel({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border)] shrink-0">
           <div>
-            <div className="flex items-center gap-2">
+            <p className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)]">
+              Screener Detail
+            </p>
+            <div className="flex items-center gap-2 mt-0.5">
               <span className="text-base font-bold text-[var(--text)]">
                 {ticker}<span className="text-[var(--text-muted)] font-normal text-sm">/USDT</span>
               </span>
@@ -233,7 +249,7 @@ export function ScreenerDetailPanel({
               </div>
               <button
                 onClick={() => onToggle(screener.id)}
-                className="text-xs px-3 py-1 rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+                className="font-mono text-[10px] uppercase tracking-widest px-3 py-1 border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--border-light)] transition-colors"
               >
                 {isActive ? 'Pause' : 'Resume'}
               </button>
@@ -249,10 +265,10 @@ export function ScreenerDetailPanel({
                 <div key={cond.id} className="flex items-center gap-1.5 flex-wrap">
                   {i > 0 && (
                     <span className={[
-                      'text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide',
+                      'text-[9px] font-bold px-1.5 py-0.5 uppercase tracking-wide',
                       cond.logic_operator === 'OR'
                         ? 'text-amber-400 bg-amber-400/10'
-                        : 'text-indigo-400 bg-indigo-400/10',
+                        : 'text-[var(--accent)] bg-[var(--accent-dim)]',
                     ].join(' ')}>
                       {cond.logic_operator}
                     </span>
@@ -260,7 +276,7 @@ export function ScreenerDetailPanel({
                   <span className="text-xs text-[var(--text)]">
                     {operandLabel(cond.left_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
                   </span>
-                  <span className="text-xs text-indigo-400 font-medium">
+                  <span className="text-xs text-[var(--accent)] font-medium">
                     {operatorLabel(cond.condition_type)}
                   </span>
                   <span className="text-xs text-[var(--text)]">
@@ -280,11 +296,11 @@ export function ScreenerDetailPanel({
                   if (typeof val === 'object') {
                     return Object.entries(val).map(([outKey, outVal]) => (
                       <div key={`${key}-${outKey}`} className="flex justify-between">
-                        <span className="text-xs text-[var(--text-muted)]">
+                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
                           {indicatorKeyLabel(key)}
                           <span className="opacity-60"> · {outKey}</span>
                         </span>
-                        <span className="text-xs font-mono text-[var(--text)]">
+                        <span className="font-mono text-[10px] text-[var(--text)]">
                           {(outVal as number).toLocaleString('en-US', { maximumFractionDigits: 4 })}
                         </span>
                       </div>
@@ -292,8 +308,8 @@ export function ScreenerDetailPanel({
                   }
                   return (
                     <div key={key} className="flex justify-between">
-                      <span className="text-xs text-[var(--text-muted)]">{indicatorKeyLabel(key)}</span>
-                      <span className="text-xs font-mono text-[var(--text)]">
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">{indicatorKeyLabel(key)}</span>
+                      <span className="font-mono text-[10px] text-[var(--text)]">
                         {(val as number).toLocaleString('en-US', { maximumFractionDigits: 4 })}
                       </span>
                     </div>
@@ -301,8 +317,8 @@ export function ScreenerDetailPanel({
                 })}
                 {values.candle && (
                   <div className="flex justify-between pt-2 border-t border-[var(--border)]">
-                    <span className="text-xs text-[var(--text-muted)]">Close</span>
-                    <span className="text-xs font-mono font-semibold text-[var(--text)]">
+                    <span className="font-mono text-[10px] text-[var(--text-muted)]">Close</span>
+                    <span className="font-mono text-[10px] font-semibold text-[var(--accent)]">
                       {values.candle.close.toLocaleString('en-US', { maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -338,21 +354,49 @@ export function ScreenerDetailPanel({
             {/* Custom message */}
             <div className="mt-3">
               <div className="flex items-center justify-between mb-1">
-                <p className="text-xs text-[var(--text-muted)]">Custom message</p>
-                {savingMsg && <span className="text-[10px] text-[var(--text-muted)]">Saving…</span>}
+                <p className="font-mono text-[10px] text-[var(--text-muted)] uppercase tracking-widest">Custom message</p>
+                {savingMsg && <span className="font-mono text-[10px] text-[var(--text-muted)]">Saving…</span>}
               </div>
               <textarea
                 value={customMsg}
                 onChange={(e) => handleCustomMsg(e.target.value)}
                 placeholder={`{{symbol}} signal at {{close}}…`}
                 rows={3}
-                className="w-full px-3 py-2 text-xs rounded-lg bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 outline-none resize-none"
+                className="w-full px-3 py-2 font-mono text-[10px] rounded bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] outline-none resize-none"
               />
-              <p className="text-[10px] text-[var(--text-muted)] mt-1 leading-relaxed">
+              <p className="font-mono text-[10px] text-[var(--text-faint)] mt-1 leading-relaxed">
                 {availVars.slice(0, 6).join(' ')}
                 {availVars.length > 6 && ` +${availVars.length - 6} more`}
               </p>
             </div>
+          </Section>
+
+          {/* Signal History */}
+          <Section title="Signal History">
+            {loadingSignals ? (
+              <div className="font-mono text-[10px] text-[var(--text-muted)]">Loading…</div>
+            ) : signals.length === 0 ? (
+              <p className="font-mono text-[11px] text-[var(--text-muted)] italic">No signals yet</p>
+            ) : (
+              <div className="space-y-0">
+                {signals.map((sig) => (
+                  <div key={sig.id} className="flex items-start gap-2.5 py-2.5 border-b border-[var(--border)] last:border-0">
+                    <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] mt-1.5 shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-mono text-[11px] text-[var(--text)]">
+                        {new Date(sig.candleCloseTime).toLocaleString('id-ID', {
+                          day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+                          timeZone: 'Asia/Jakarta',
+                        })}
+                      </p>
+                      <p className="font-mono text-[10px] text-[var(--text-muted)] mt-0.5">
+                        Close {sig.price.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </Section>
         </div>
 
@@ -360,15 +404,15 @@ export function ScreenerDetailPanel({
         <div className="shrink-0 border-t border-[var(--border)] px-5 py-4 flex items-center justify-between">
           <button
             onClick={() => { onDelete(screener.id); onClose(); }}
-            className="text-xs text-red-400 hover:text-red-300 transition-colors"
+            className="font-mono text-[10px] uppercase tracking-widest text-[var(--danger)] hover:text-red-300 transition-colors"
           >
-            Delete screener
+            Delete
           </button>
           <button
             onClick={() => { onEdit(screener); onClose(); }}
-            className="text-xs px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+            className="font-mono text-[10px] uppercase tracking-widest px-4 py-2 border border-[var(--accent)] text-[var(--accent)] hover:bg-[var(--accent-dim)] transition-colors"
           >
-            Edit screener
+            Edit Screener
           </button>
         </div>
       </div>

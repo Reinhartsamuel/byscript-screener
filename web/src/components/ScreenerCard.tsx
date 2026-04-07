@@ -101,7 +101,7 @@ export function ScreenerCard({
             }}
             className={[
               'relative w-8 h-4 rounded-full transition-colors duration-200',
-              notificationsOn ? 'bg-indigo-600' : 'bg-[var(--border)]',
+              notificationsOn ? 'bg-[var(--accent)]' : 'bg-[var(--border)]',
             ].join(' ')}
             title={notificationsOn ? 'Notifications ON' : 'Notifications OFF'}
           >
@@ -142,7 +142,7 @@ export function ScreenerCard({
                   'text-[9px] font-bold px-1 py-0.5 rounded uppercase tracking-wide',
                   cond.logic_operator === 'OR'
                     ? 'text-amber-400 bg-amber-400/10'
-                    : 'text-indigo-400 bg-indigo-400/10',
+                    : 'text-[var(--accent)] bg-[var(--accent-dim)]',
                 ].join(' ')}>
                   {cond.logic_operator}
                 </span>
@@ -150,7 +150,7 @@ export function ScreenerCard({
               <span className="text-[11px] text-[var(--text-muted)]">
                 {operandLabel(cond.left_operand as { indicator?: string; output?: string; value?: number; ohlcv?: string })}
               </span>
-              <span className="text-[11px] text-indigo-400 font-medium">
+              <span className="text-[11px] text-[var(--accent)] font-medium">
                 {operatorLabel(cond.condition_type)}
               </span>
               <span className="text-[11px] text-[var(--text-muted)]">

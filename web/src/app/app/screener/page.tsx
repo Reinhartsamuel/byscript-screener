@@ -15,6 +15,7 @@ import {
   type Screener,
   type ScreenerValues,
 } from '@/lib/api';
+import { SignalHistoryDrawer } from '@/components/SignalHistoryDrawer';
 
 type FilterTab = 'all' | 'active' | 'paused';
 
@@ -27,6 +28,7 @@ export default function ScreenerPage() {
   const [showModal,        setShowModal]        = useState(false);
   const [editingScreener,  setEditingScreener]  = useState<Screener | undefined>(undefined);
   const [selectedScreener, setSelectedScreener] = useState<Screener | null>(null);
+  const [showHistory,      setShowHistory]      = useState(false);
   const [filter,           setFilter]           = useState<FilterTab>('all');
 
   // ── Data fetching ──────────────────────────────────────────────────────────
@@ -158,6 +160,15 @@ export default function ScreenerPage() {
                 )}
               </div>
             )}
+            <button
+              onClick={() => setShowHistory(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)] border border-[var(--border)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              History
+            </button>
             <Button size="sm" onClick={() => { setEditingScreener(undefined); setShowModal(true); }}>
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <path d="M12 5v14M5 12h14" strokeLinecap="round" />
@@ -251,6 +262,11 @@ export default function ScreenerPage() {
           onUpdated={handleUpdated}
         />
       )}
+
+      <SignalHistoryDrawer
+        open={showHistory}
+        onClose={() => setShowHistory(false)}
+      />
 
       <CreateScreenerModal
         open={showModal}

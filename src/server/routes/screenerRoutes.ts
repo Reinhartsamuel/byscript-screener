@@ -13,6 +13,9 @@ router.get('/signals', async (req: Request, res: Response) => {
   try {
     const limit  = Math.min(parseInt(req.query['limit']  as string ?? '50', 10) || 50, 200);
     const offset = parseInt(req.query['offset'] as string ?? '0', 10) || 0;
+    const screenerIdFilter = req.query['screener_id']
+      ? parseInt(req.query['screener_id'] as string, 10)
+      : null;
 
     const userScreeners = await screenerConfigRepo.listFullByUser(req.user!.id);
     if (userScreeners.length === 0) {
@@ -22,6 +25,12 @@ router.get('/signals', async (req: Request, res: Response) => {
 
     const ids          = userScreeners.map((s) => s.id);
     const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
+
+    // If a specific screener filter is requested, verify it belongs to this user
+    if (screenerIdFilter !== null && !ids.includes(screenerIdFilter)) {
+      res.json({ total: 0, data: [] });
+      return;
+    }
 
     const rows = await query<{
       id:                string;
@@ -46,9 +55,12 @@ router.get('/signals', async (req: Request, res: Response) => {
          COUNT(*) OVER () AS total_count
        FROM screener_signal_events e
        WHERE e.screener_id IN (${placeholders})
+       ${screenerIdFilter !== null ? `AND e.screener_id = $${ids.length + 1}` : ''}
        ORDER BY e.created_at DESC
-       LIMIT $${ids.length + 1} OFFSET $${ids.length + 2}`,
-      [...ids, limit, offset],
+       LIMIT $${screenerIdFilter !== null ? ids.length + 2 : ids.length + 1} OFFSET $${screenerIdFilter !== null ? ids.length + 3 : ids.length + 2}`,
+      screenerIdFilter !== null
+        ? [...ids, screenerIdFilter, limit, offset]
+        : [...ids, limit, offset],
     );
 
     const total       = rows.length > 0 ? parseInt(rows[0]!.total_count, 10) : 0;

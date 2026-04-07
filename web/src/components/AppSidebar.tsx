@@ -22,15 +22,6 @@ const NAV_ITEMS = [
     ),
   },
   {
-    label: 'Signals',
-    href:  '/app/signals',
-    icon: (
-      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    ),
-  },
-  {
     label: 'Chart',
     href:  '/app/chart',
     icon: (
@@ -104,14 +95,14 @@ export function AppSidebar() {
         {/* ── Logo / Title ────────────────────────────────────────────── */}
         <div className="px-5 h-16 flex items-center border-b border-[var(--border)] shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shrink-0 shadow-[0_2px_8px_rgba(99,102,241,0.4)]">
-              <svg className="w-4 h-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <div className="w-8 h-8 flex items-center justify-center shrink-0 bg-[var(--accent)]">
+              <svg className="w-4 h-4 text-[var(--bg)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                 <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
             <div>
-              <p className="text-sm font-semibold text-[var(--text)] leading-tight tracking-tight">Screener</p>
-              <p className="text-[10px] text-[var(--text-muted)] leading-tight mt-0.5">EMA Cross Monitor</p>
+              <p className="font-mono text-xs font-bold tracking-widest uppercase text-[var(--text)]">BYSCRIPT</p>
+              <p className="font-mono text-[10px] text-[var(--text-muted)] tracking-wide mt-0.5">SCREENER</p>
             </div>
           </div>
         </div>
@@ -129,11 +120,11 @@ export function AppSidebar() {
                 className={[
                   'flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-all duration-150 border-l-2 pl-[10px]',
                   active
-                    ? 'bg-indigo-600/15 text-indigo-300 font-medium border-indigo-500'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] border-transparent',
+                    ? 'bg-[var(--accent-dim)] text-[var(--accent)] font-medium border-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--accent)] border-transparent',
                 ].join(' ')}
               >
-                <span className={active ? 'text-indigo-400' : 'text-[var(--text-muted)]'}>
+                <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
                   {item.icon}
                 </span>
                 {item.label}
@@ -153,7 +144,7 @@ export function AppSidebar() {
               </span>
               <button
                 onClick={() => setModalOpen(true)}
-                className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-indigo-400 hover:text-indigo-300 hover:bg-indigo-600/10 transition-colors"
+                className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium text-[var(--accent)] hover:text-[var(--accent-hover)] hover:bg-[var(--accent-dim)] transition-colors"
               >
                 <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
@@ -240,8 +231,8 @@ export function AppSidebar() {
         {/* ── Footer (user info + logout) ──────────────────────────────── */}
         <div className="px-3 py-4 border-t border-[var(--border)] shrink-0">
           <div className="flex items-center gap-2 px-1">
-            <div className="w-7 h-7 rounded-full bg-indigo-600/30 border border-indigo-500/30 flex items-center justify-center shrink-0">
-              <span className="text-xs font-semibold text-indigo-400">
+            <div className="w-7 h-7 rounded-full bg-[var(--accent-dim)] border border-[var(--accent)]/30 flex items-center justify-center shrink-0">
+              <span className="font-mono text-xs font-bold text-[var(--accent)]">
                 {user?.name?.charAt(0).toUpperCase()}
               </span>
             </div>
@@ -252,13 +243,16 @@ export function AppSidebar() {
             <button
               onClick={handleLogout}
               title="Sign out"
-              className="text-[var(--text-muted)] hover:text-red-400 transition-colors p-1 rounded"
+              className="text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors p-1 rounded"
             >
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
           </div>
+          <p className="font-mono text-[10px] text-[var(--text-faint)] tracking-widest mt-2 px-1">
+            v1.0.0 — BETA
+          </p>
         </div>
       </aside>
 
