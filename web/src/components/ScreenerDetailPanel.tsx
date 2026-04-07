@@ -129,23 +129,142 @@ function interpolatePreview(template: string, vars: Record<string, string>): Rea
   return parts;
 }
 
-function buildAvailableVarsList(screener: Screener): string[] {
-  const vars = ['{{symbol}}', '{{timeframe}}', '{{open}}', '{{high}}', '{{low}}', '{{close}}', '{{volume}}'];
+function buildAvailableVarsWithDesc(screener: Screener): Array<{ key: string; desc: string }> {
+  const vars: Array<{ key: string; desc: string }> = [
+    { key: '{{symbol}}',    desc: 'Asset symbol (e.g. BTCUSDT)'  },
+    { key: '{{timeframe}}', desc: 'Screener timeframe (e.g. 1h)' },
+    { key: '{{close}}',     desc: 'Candle close price'           },
+    { key: '{{open}}',      desc: 'Candle open price'            },
+    { key: '{{high}}',      desc: 'Candle high price'            },
+    { key: '{{low}}',       desc: 'Candle low price'             },
+    { key: '{{volume}}',    desc: 'Candle volume'                },
+  ];
+
   for (const ind of screener.indicators) {
-    const t = ind.indicator_type;                                    // ← snake_case
+    const t = ind.indicator_type;
     const p = ind.params as Record<string, number | string>;
     const length = p['length'] ?? p['periodK'] ?? p['fast'] ?? '';
+
     if (['ema', 'sma', 'rsi', 'atr'].includes(t) && length) {
-      vars.push(`{{${t}_${length}}}`);
+      vars.push({
+        key:  `{{${t}_${length}}}`,
+        desc: `${t.toUpperCase()} value, length ${length}`,
+      });
     } else if (t === 'macd') {
-      vars.push('{{macd_macd}}', '{{macd_signal}}', '{{macd_histogram}}');
+      vars.push(
+        { key: '{{macd_macd}}',      desc: 'MACD line value'      },
+        { key: '{{macd_signal}}',    desc: 'MACD signal line'     },
+        { key: '{{macd_histogram}}', desc: 'MACD histogram value' },
+      );
     } else if (t === 'bb') {
-      vars.push('{{bb_upper}}', '{{bb_middle}}', '{{bb_lower}}');
+      vars.push(
+        { key: '{{bb_upper}}',  desc: 'Bollinger upper band'  },
+        { key: '{{bb_middle}}', desc: 'Bollinger middle band' },
+        { key: '{{bb_lower}}',  desc: 'Bollinger lower band'  },
+      );
     } else if (t === 'stochastic') {
-      vars.push('{{stoch_k}}', '{{stoch_d}}');
+      vars.push(
+        { key: '{{stoch_k}}', desc: 'Stochastic %K value' },
+        { key: '{{stoch_d}}', desc: 'Stochastic %D value' },
+      );
     }
   }
   return vars;
+}
+
+// ── InsertVariableDropdown ────────────────────────────────────────────────────
+
+function InsertVariableDropdown({
+  vars,
+  onInsert,
+}: {
+  vars:     Array<{ key: string; desc: string }>;
+  onInsert: (key: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+
+  return (
+    <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: '5px',
+          background: 'transparent',
+          border: `1px solid ${open ? '#00e5c3' : '#30363d'}`,
+          borderRadius: '5px',
+          color: open ? '#00e5c3' : '#7d8590',
+          fontSize: '11px', fontWeight: 500,
+          padding: '5px 10px', cursor: 'pointer',
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        Insert variable
+        <svg
+          width="10" height="10" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="2"
+          style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
+        >
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </button>
+
+      {open && (
+        <div style={{
+          position: 'absolute', top: 'calc(100% + 4px)', left: 0,
+          zIndex: 30, background: '#161b22',
+          border: '1px solid #21262d', borderRadius: '6px',
+          overflow: 'hidden', minWidth: '260px',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+        }}>
+          {vars.map(({ key, desc }) => (
+            <button
+              key={key}
+              onClick={() => { onInsert(key); setOpen(false); }}
+              style={{
+                width: '100%', display: 'flex',
+                alignItems: 'center', justifyContent: 'space-between',
+                padding: '8px 12px', gap: '12px',
+                background: 'transparent', border: 'none',
+                cursor: 'pointer', textAlign: 'left',
+              }}
+              onMouseEnter={(e) => {
+                (e.currentTarget as HTMLButtonElement).style.background = '#1c2128';
+              }}
+              onMouseLeave={(e) => {
+                (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
+              }}
+            >
+              <span style={{
+                fontSize: '11px', fontFamily: 'monospace',
+                color: '#00e5c3', fontWeight: 600,
+                whiteSpace: 'nowrap', flexShrink: 0,
+              }}>
+                {key}
+              </span>
+              <span style={{
+                fontSize: '11px', color: '#484f58',
+                textAlign: 'right', lineHeight: '1.3',
+              }}>
+                {desc}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ── Toggle component ──────────────────────────────────────────────────────────
@@ -204,6 +323,7 @@ export function ScreenerDetailPanel({
 }: ScreenerDetailPanelProps) {
   const panelRef    = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [customMsg,   setCustomMsg]   = useState('');
   const [savingMsg,   setSavingMsg]   = useState(false);
@@ -259,12 +379,34 @@ export function ScreenerDetailPanel({
     }, 1000);
   };
 
+  const handleInsertVariable = (varKey: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      const newVal = customMsg + varKey;
+      setCustomMsg(newVal);
+      handleCustomMsg(newVal);
+      return;
+    }
+
+    const start  = el.selectionStart ?? customMsg.length;
+    const end    = el.selectionEnd   ?? customMsg.length;
+    const newVal = customMsg.slice(0, start) + varKey + customMsg.slice(end);
+
+    setCustomMsg(newVal);
+    handleCustomMsg(newVal);
+
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + varKey.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
   if (!screener) return null;
 
-  const ticker       = screener.symbol.replace('USDT', '');
-  const isActive     = screener.enabled;
+  const ticker      = screener.symbol.replace('USDT', '');
+  const isActive    = screener.enabled;
   const previewVars = buildPreviewVars(screener, values);
-  const availVars   = buildAvailableVarsList(screener);
 
   return (
     <>
@@ -459,16 +601,26 @@ export function ScreenerDetailPanel({
 
             {/* Custom message */}
             <div style={{ marginTop: '14px' }}>
+              {/* Label + saving indicator */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#484f58' }}>
+                <span style={{
+                  fontSize: '10px', fontWeight: 700,
+                  letterSpacing: '0.1em', textTransform: 'uppercase',
+                  color: '#484f58',
+                }}>
                   Custom message
                 </span>
-                {savingMsg && <span style={{ fontSize: '10px', color: '#484f58' }}>Saving…</span>}
+                {savingMsg && (
+                  <span style={{ fontSize: '10px', color: '#484f58' }}>Saving…</span>
+                )}
               </div>
+
+              {/* Textarea with ref */}
               <textarea
+                ref={textareaRef}
                 value={customMsg}
                 onChange={(e) => handleCustomMsg(e.target.value)}
-                placeholder="{{symbol}} signal at {{close}}…"
+                placeholder={`{{symbol}} signal at {{close}}…`}
                 rows={3}
                 style={{
                   width: '100%', background: '#0d1117',
@@ -476,13 +628,18 @@ export function ScreenerDetailPanel({
                   padding: '8px 10px', fontSize: '12px',
                   fontFamily: 'monospace', color: '#00e5c3',
                   lineHeight: '1.5', resize: 'none', outline: 'none',
+                  display: 'block', marginBottom: '8px',
                   boxSizing: 'border-box',
                 }}
               />
-              <p style={{ fontSize: '10px', color: '#3d444d', marginTop: '4px', lineHeight: '1.6' }}>
-                {availVars.slice(0, 5).join(' ')}
-                {availVars.length > 5 && ` +${availVars.length - 5} more`}
-              </p>
+
+              {/* Insert variable dropdown */}
+              <InsertVariableDropdown
+                vars={buildAvailableVarsWithDesc(screener)}
+                onInsert={handleInsertVariable}
+              />
+
+              {/* Preview button + result */}
               {customMsg.trim() && (
                 <div style={{ marginTop: '10px' }}>
                   <button
@@ -492,11 +649,8 @@ export function ScreenerDetailPanel({
                       background: 'transparent',
                       border: '1px solid #30363d',
                       borderRadius: '5px',
-                      color: '#7d8590',
-                      fontSize: '11px',
-                      fontWeight: 500,
-                      padding: '5px 10px',
-                      cursor: 'pointer',
+                      color: '#7d8590', fontSize: '11px', fontWeight: 500,
+                      padding: '5px 10px', cursor: 'pointer',
                       marginBottom: showPreview ? '8px' : 0,
                     }}
                   >
@@ -509,12 +663,9 @@ export function ScreenerDetailPanel({
 
                   {showPreview && (
                     <div style={{
-                      background: '#0d1117',
-                      border: '1px solid #21262d',
-                      borderRadius: '5px',
-                      padding: '8px 10px',
-                      fontSize: '12px',
-                      lineHeight: '1.7',
+                      background: '#0d1117', border: '1px solid #21262d',
+                      borderRadius: '5px', padding: '8px 10px',
+                      fontSize: '12px', lineHeight: '1.7',
                       fontFamily: 'monospace',
                     }}>
                       {interpolatePreview(customMsg, previewVars)}
