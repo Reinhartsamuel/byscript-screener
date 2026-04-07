@@ -4,6 +4,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { getCandles, type CandleBar } from '@/lib/api';
 import { useIndicators } from '@/contexts/IndicatorContext';
+import { IndicatorModal } from '@/components/IndicatorModal';
+import type { IndicatorConfig } from '@/lib/indicators';
 
 // Lazy-load chart — browser-only (no SSR)
 const CandleChart = dynamic(
@@ -104,6 +106,38 @@ const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
 const CANDLE_LIMIT = 5000;
 
+// ─── Indicator helpers ────────────────────────────────────────────────────────
+
+function formatLabel(ind: IndicatorConfig): string {
+  switch (ind.type) {
+    case 'ema':    return `EMA ${ind.period}`;
+    case 'sma':    return `SMA ${ind.period}`;
+    case 'wma':    return `WMA ${ind.period}`;
+    case 'bb':     return `BB (${ind.period},${ind.stdDev})`;
+    case 'rsi':    return `RSI (${ind.period})`;
+    case 'macd':   return `MACD (${ind.fast},${ind.slow},${ind.signal})`;
+    case 'stoch':  return `Stoch (${ind.kPeriod},${ind.dPeriod})`;
+    case 'atr':    return `ATR (${ind.period})`;
+    case 'obv':    return 'OBV';
+    case 'volume': return 'Vol';
+  }
+}
+
+function formatColor(ind: IndicatorConfig): string {
+  switch (ind.type) {
+    case 'ema':    return ind.color;
+    case 'sma':    return ind.color;
+    case 'wma':    return ind.color;
+    case 'bb':     return '#f59e0b';
+    case 'rsi':    return '#a78bfa';
+    case 'macd':   return '#38bdf8';
+    case 'stoch':  return '#34d399';
+    case 'atr':    return '#fb923c';
+    case 'obv':    return '#22d3ee';
+    case 'volume': return '#64748b';
+  }
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Format a price value with comma separators and 2 decimal places. */
@@ -122,7 +156,7 @@ function fmtVol(v: number): string {
 function ChartSkeleton() {
   return (
     <div className="w-full h-full flex items-center justify-center">
-      <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+      <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
     </div>
   );
 }
@@ -150,7 +184,7 @@ export default function ChartPage() {
   const tzWrapperRef     = useRef<HTMLDivElement>(null);
 
   // Indicator state lives in context (shared with sidebar)
-  const { indicators, visibility } = useIndicators();
+  const { indicators, setIndicators, visibility, toggleVisibility, modalOpen, setModalOpen } = useIndicators();
 
   // Derive visible indicators — filtered by visibility map
   const visibleIndicators = indicators.filter((i) => visibility[i.id] !== false);
@@ -240,7 +274,7 @@ export default function ChartPage() {
                   onClick={() => { setSymbol(p.symbol); setPickerOpen(false); }}
                   className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${
                     symbol === p.symbol
-                      ? 'bg-indigo-600/20 text-[var(--text)]'
+                      ? 'bg-[var(--accent-dim)] text-[var(--text)]'
                       : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
                   }`}
                 >
@@ -250,7 +284,7 @@ export default function ChartPage() {
                     <div className="text-[10px] text-[var(--text-muted)] leading-tight">{p.name}</div>
                   </div>
                   {symbol === p.symbol && (
-                    <svg className="ml-auto w-3 h-3 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <svg className="ml-auto w-3 h-3 text-[var(--accent)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   )}
@@ -287,7 +321,7 @@ export default function ChartPage() {
             onClick={() => setTzOpen((v) => !v)}
             className={`flex items-center gap-1.5 px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
               tzOpen
-                ? 'border-indigo-500 text-[var(--text)] bg-white/5'
+                ? 'border-[var(--accent)] text-[var(--text)] bg-white/5'
                 : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-white/5'
             }`}
           >
@@ -318,15 +352,15 @@ export default function ChartPage() {
                   onClick={() => { setTimezone(tz.value); setTzOpen(false); }}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
                     timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label
-                      ? 'bg-indigo-600/20 text-[var(--text)]'
+                      ? 'bg-[var(--accent-dim)] text-[var(--text)]'
                       : timezone === tz.value
-                        ? 'bg-indigo-600/10 text-[var(--text-muted)]'
+                        ? 'bg-[var(--accent-dim)] text-[var(--text-muted)]'
                         : 'text-[var(--text-muted)] hover:bg-white/5 hover:text-[var(--text)]'
                   }`}
                 >
                   <span className="truncate">{tz.label}</span>
                   {timezone === tz.value && (
-                    <svg className="w-3 h-3 text-indigo-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <svg className="w-3 h-3 text-[var(--accent)] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   )}
@@ -350,12 +384,12 @@ export default function ChartPage() {
         {/* OHLCV display */}
         {displayCandle && (() => {
           const { open, high, low, close, volume } = displayCandle;
-          const change  = close - open;
+          const change    = close - open;
           const changePct = open !== 0 ? (change / open) * 100 : 0;
-          const isUp    = close >= open;
-          const sign    = isUp ? '+' : '';
-          const clrC    = isUp ? 'text-green-400' : 'text-red-400';
-          const clrChg  = isUp ? 'text-green-400' : 'text-red-400';
+          const isUp      = close >= open;
+          const sign      = isUp ? '+' : '';
+          const clrC      = isUp ? 'text-green-400' : 'text-red-400';
+          const clrChg    = isUp ? 'text-green-400' : 'text-red-400';
           return (
             <div className="flex items-center gap-3 text-xs tabular-nums text-[var(--text)]">
               <span>
@@ -396,46 +430,120 @@ export default function ChartPage() {
         </button>
       </div>
 
-      {/* ── Chart area ───────────────────────────────────────────────────── */}
-      <div className="flex-1 relative min-h-0">
-        {error && (
-          <div className="absolute inset-0 flex items-center justify-center z-10">
-            <div className="text-center space-y-2">
-              <p className="text-red-400 text-sm">{error}</p>
+      {/* ── Main row: left panel + chart ──────────────────────────────── */}
+      <div className="flex flex-1 overflow-hidden min-h-0">
+
+        {/* Left indicators panel */}
+        <div className="w-44 shrink-0 border-r border-[var(--border)] flex flex-col bg-[var(--surface)] overflow-hidden">
+          <div className="px-3 pt-4 pb-2">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)]">
+                Indicators
+              </span>
               <button
-                onClick={() => void load()}
-                className="text-xs text-indigo-400 hover:text-indigo-300 underline"
+                onClick={() => setModalOpen(true)}
+                className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent-dim)] transition-colors"
               >
-                Retry
+                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                Add
               </button>
             </div>
-          </div>
-        )}
 
-        {loading && !error && (
-          <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
-            <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+            {indicators.length === 0 ? (
+              <p className="font-mono text-[11px] text-[var(--text-muted)] italic px-1">No indicators</p>
+            ) : (
+              <ul className="space-y-0.5">
+                {indicators.map((ind) => {
+                  const hidden = visibility[ind.id] === false;
+                  const color  = formatColor(ind);
+                  const label  = formatLabel(ind);
+                  return (
+                    <li
+                      key={ind.id}
+                      className="flex items-center gap-2 px-1 py-1.5 rounded hover:bg-[var(--surface-2)] group transition-colors"
+                    >
+                      <span
+                        className={['w-2 h-2 rounded-full shrink-0 transition-opacity', hidden ? 'opacity-25' : ''].join(' ')}
+                        style={{ background: color }}
+                      />
+                      <span className={['flex-1 text-xs truncate transition-colors', hidden ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text)]'].join(' ')}>
+                        {label}
+                      </span>
+                      <button
+                        onClick={() => toggleVisibility(ind.id)}
+                        className="opacity-0 group-hover:opacity-100 p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] transition-all"
+                      >
+                        {hidden ? (
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                            <line x1="1" y1="1" x2="23" y2="23" />
+                          </svg>
+                        ) : (
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
-        )}
+        </div>
 
-        {!error && candles.length > 0 && (
-          <CandleChart
-            candles={candles}
-            indicators={visibleIndicators}
-            timezone={timezone}
-            fitTrigger={fitTrigger}
-            onCrosshairMove={setHoveredCandle}
-          />
-        )}
+        {/* Chart area */}
+        <div className="flex-1 relative min-h-0">
+          {error && (
+            <div className="absolute inset-0 flex items-center justify-center z-10">
+              <div className="text-center space-y-2">
+                <p className="text-red-400 text-sm">{error}</p>
+                <button
+                  onClick={() => void load()}
+                  className="text-xs text-[var(--accent)] hover:underline"
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
 
-        {!loading && !error && candles.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <p className="text-[var(--text-muted)] text-sm">
-              No candle data yet — backfill may still be running
-            </p>
-          </div>
-        )}
+          {loading && !error && (
+            <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
+              <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+            </div>
+          )}
+
+          {!error && candles.length > 0 && (
+            <CandleChart
+              candles={candles}
+              indicators={visibleIndicators}
+              timezone={timezone}
+              fitTrigger={fitTrigger}
+              onCrosshairMove={setHoveredCandle}
+            />
+          )}
+
+          {!loading && !error && candles.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <p className="text-[var(--text-muted)] text-sm">
+                No candle data yet — backfill may still be running
+              </p>
+            </div>
+          )}
+        </div>
       </div>
+
+      <IndicatorModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        indicators={indicators}
+        onChange={setIndicators}
+      />
     </div>
   );
 }
