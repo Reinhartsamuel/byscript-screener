@@ -4,8 +4,9 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { getCandles, type CandleBar } from '@/lib/api';
 import { useIndicators } from '@/contexts/IndicatorContext';
-import { IndicatorModal } from '@/components/IndicatorModal';
+import { IndicatorDrawer } from '@/components/IndicatorDrawer';
 import type { IndicatorConfig } from '@/lib/indicators';
+import { EMA_COLORS } from '@/lib/indicators';
 
 // Lazy-load chart — browser-only (no SSR)
 const CandleChart = dynamic(
@@ -138,14 +139,32 @@ function formatColor(ind: IndicatorConfig): string {
   }
 }
 
+/** Create a default IndicatorConfig for a given type. */
+function makeIndicator(type: IndicatorConfig['type'], existing: IndicatorConfig[]): IndicatorConfig {
+  const uid      = `${type}-${Date.now()}`;
+  const colorIdx = (t: string) =>
+    EMA_COLORS[existing.filter((i) => i.type === t).length % EMA_COLORS.length]!;
+
+  switch (type) {
+    case 'ema':    return { type: 'ema',    id: uid, period: 9,  color: colorIdx('ema') };
+    case 'sma':    return { type: 'sma',    id: uid, period: 20, color: colorIdx('sma') };
+    case 'wma':    return { type: 'wma',    id: uid, period: 20, color: colorIdx('wma') };
+    case 'bb':     return { type: 'bb',     id: uid, period: 20, stdDev: 2 };
+    case 'rsi':    return { type: 'rsi',    id: uid, period: 14 };
+    case 'macd':   return { type: 'macd',   id: uid, fast: 12, slow: 26, signal: 9 };
+    case 'stoch':  return { type: 'stoch',  id: uid, kPeriod: 14, dPeriod: 3 };
+    case 'atr':    return { type: 'atr',    id: uid, period: 14 };
+    case 'obv':    return { type: 'obv',    id: uid };
+    case 'volume': return { type: 'volume', id: uid };
+  }
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Format a price value with comma separators and 2 decimal places. */
 function fmt(v: number): string {
   return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Format a volume value with K / M / B abbreviation. */
 function fmtVol(v: number): string {
   if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}B`;
   if (v >= 1_000_000)     return `${(v / 1_000_000).toFixed(2)}M`;
@@ -153,7 +172,6 @@ function fmtVol(v: number): string {
   return v.toFixed(2);
 }
 
-/** Format timezone label "(UTC+7) Jakarta" → "UTC+7 · Jakarta" */
 function fmtTimezone(label: string): string {
   const m = label.match(/^\(UTC([^)]*)\)\s*(.+)$/);
   return m ? `UTC${m[1]} · ${m[2]}` : label;
@@ -162,23 +180,31 @@ function fmtTimezone(label: string): string {
 // ─── IndicatorChip ────────────────────────────────────────────────────────────
 
 function IndicatorChip({
-  label, color, onRemove,
-}: { label: string; color: string; onRemove: () => void }) {
-  const [hovered, setHovered] = useState(false);
+  label, color, active, onClick, onRemove,
+}: {
+  label:    string;
+  color:    string;
+  active?:  boolean;
+  onClick?: () => void;
+  onRemove: () => void;
+}) {
+  const [hovered,  setHovered]  = useState(false);
   const [xHovered, setXHovered] = useState(false);
+
   return (
     <div
+      onClick={onClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => { setHovered(false); setXHovered(false); }}
       style={{
         display: 'flex', alignItems: 'center', gap: '5px',
-        background: '#161b22',
-        border: `1px solid ${hovered ? '#30363d' : '#21262d'}`,
+        background: active ? '#0d2420' : '#161b22',
+        border: `1px solid ${active ? '#00e5c3' : hovered ? '#30363d' : '#21262d'}`,
         borderRadius: '5px', padding: '3px 8px', height: '24px',
         fontFamily: 'monospace', fontSize: '11px',
         color: hovered ? '#e6edf3' : '#7d8590',
-        cursor: 'default', flexShrink: 0,
-        transition: 'border-color 0.12s, color 0.12s',
+        cursor: onClick ? 'pointer' : 'default', flexShrink: 0,
+        transition: 'border-color 0.12s, color 0.12s, background 0.12s',
       }}
     >
       <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: color, flexShrink: 0 }} />
@@ -219,7 +245,6 @@ export default function ChartPage() {
   const [error,      setError]      = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [timezone,   setTimezone]   = useState<string>(() => {
-    // Detect browser timezone and match to IANA value in our list; fall back to UTC
     if (typeof window === 'undefined') return 'UTC';
     const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     return TIMEZONES.find((tz) => tz.value === browserTz)?.value ?? 'UTC';
@@ -228,50 +253,48 @@ export default function ChartPage() {
   const [hoveredCandle, setHoveredCandle] = useState<CandleBar | null>(null);
   const [tzOpen,        setTzOpen]        = useState(false);
 
+  // Drawer state
+  const [drawerOpen,        setDrawerOpen]        = useState(false);
+  const [drawerMode,        setDrawerMode]        = useState<'picker' | 'edit'>('picker');
+  const [activeIndicatorId, setActiveIndicatorId] = useState<string | null>(null);
+
   const pickerWrapperRef = useRef<HTMLDivElement>(null);
   const tzWrapperRef     = useRef<HTMLDivElement>(null);
 
-  // Indicator state lives in context (shared with sidebar)
-  const { indicators, setIndicators, visibility, toggleVisibility, modalOpen, setModalOpen } = useIndicators();
+  const { indicators, setIndicators, visibility, toggleVisibility } = useIndicators();
 
-  // Derive visible indicators — filtered by visibility map
   const visibleIndicators = indicators.filter((i) => visibility[i.id] !== false);
 
   const lastCandle    = candles[candles.length - 1] ?? null;
-  // OHLCV display: prefer hovered candle; fall back to latest
   const displayCandle = hoveredCandle ?? lastCandle;
 
-  // Close asset picker on outside click or Escape
+  // Close asset picker on outside click / Escape
   useEffect(() => {
     if (!pickerOpen) return;
     function onMouse(e: MouseEvent) {
       if (!pickerWrapperRef.current?.contains(e.target as Node)) setPickerOpen(false);
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setPickerOpen(false);
-    }
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') setPickerOpen(false); }
     document.addEventListener('mousedown', onMouse);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown',   onKey);
     return () => {
       document.removeEventListener('mousedown', onMouse);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown',   onKey);
     };
   }, [pickerOpen]);
 
-  // Close timezone dropdown on outside click or Escape
+  // Close timezone dropdown on outside click / Escape
   useEffect(() => {
     if (!tzOpen) return;
     function onMouse(e: MouseEvent) {
       if (!tzWrapperRef.current?.contains(e.target as Node)) setTzOpen(false);
     }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setTzOpen(false);
-    }
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') setTzOpen(false); }
     document.addEventListener('mousedown', onMouse);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown',   onKey);
     return () => {
       document.removeEventListener('mousedown', onMouse);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown',   onKey);
     };
   }, [tzOpen]);
 
@@ -290,8 +313,48 @@ export default function ChartPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  // ── Drawer handlers ──────────────────────────────────────────────────────────
+
+  const handleChipClick = (id: string) => {
+    if (activeIndicatorId === id && drawerOpen) {
+      setDrawerOpen(false);
+      setActiveIndicatorId(null);
+    } else {
+      setActiveIndicatorId(id);
+      setDrawerMode('edit');
+      setDrawerOpen(true);
+    }
+  };
+
+  const handleAddClick = () => {
+    setActiveIndicatorId(null);
+    setDrawerMode('picker');
+    setDrawerOpen(true);
+  };
+
+  const handleDrawerAdd = (type: IndicatorConfig['type']) => {
+    const newInd = makeIndicator(type, indicators);
+    setIndicators([...indicators, newInd]);
+    setActiveIndicatorId(newInd.id);
+    setDrawerMode('edit');
+    // drawer stays open — switches to edit mode
+  };
+
+  const handleDrawerUpdate = (updated: IndicatorConfig) => {
+    setIndicators(indicators.map((i) => (i.id === updated.id ? updated : i)));
+  };
+
+  const handleDrawerClose = () => {
+    setDrawerOpen(false);
+    setActiveIndicatorId(null);
+  };
+
+  // ── Derived ──────────────────────────────────────────────────────────────────
+
   const activePair = PAIRS.find((p) => p.symbol === symbol);
   const tzLabel    = TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone;
+
+  // ── Render ───────────────────────────────────────────────────────────────────
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#0d1117', color: '#e6edf3' }}>
@@ -310,21 +373,15 @@ export default function ChartPage() {
             style={{
               display: 'flex', alignItems: 'center', gap: '6px',
               background: '#1c2128', border: '1px solid #30363d',
-              borderRadius: '6px', height: '30px', padding: '0 10px',
-              cursor: 'pointer',
+              borderRadius: '6px', height: '30px', padding: '0 10px', cursor: 'pointer',
             }}
           >
-            <span style={{
-              width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0,
-              background: activePair?.color ?? '#7d8590',
-            }} />
+            <span style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: activePair?.color ?? '#7d8590' }} />
             <span style={{ fontSize: '13px', fontWeight: 600, color: '#e6edf3' }}>
               {activePair?.label ?? symbol}
             </span>
-            <svg
-              width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7d8590" strokeWidth="2.5"
-              style={{ transform: pickerOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}
-            >
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7d8590" strokeWidth="2.5"
+              style={{ transform: pickerOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>
               <polyline points="6 9 12 15 18 9"/>
             </svg>
           </button>
@@ -336,20 +393,15 @@ export default function ChartPage() {
               boxShadow: '0 8px 24px rgba(0,0,0,0.5)', padding: '4px 0', minWidth: '176px',
             }}>
               {PAIRS.map((p) => (
-                <button
-                  key={p.symbol}
+                <button key={p.symbol}
                   onClick={() => { setSymbol(p.symbol); setPickerOpen(false); }}
                   style={{
                     width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
                     padding: '8px 12px', background: symbol === p.symbol ? 'rgba(0,229,195,0.08)' : 'transparent',
                     border: 'none', cursor: 'pointer', textAlign: 'left',
                   }}
-                  onMouseEnter={(e) => {
-                    if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'transparent';
-                  }}
+                  onMouseEnter={(e) => { if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)'; }}
+                  onMouseLeave={(e) => { if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
                 >
                   <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color, flexShrink: 0 }} />
                   <div>
@@ -374,9 +426,7 @@ export default function ChartPage() {
           borderRadius: '6px', height: '30px', padding: '2px',
         }}>
           {TIMEFRAMES.map((tf) => (
-            <button
-              key={tf}
-              onClick={() => setTimeframe(tf)}
+            <button key={tf} onClick={() => setTimeframe(tf)}
               style={{
                 fontSize: '12px', fontWeight: timeframe === tf ? 600 : 500,
                 color: timeframe === tf ? '#0d1117' : '#7d8590',
@@ -402,32 +452,16 @@ export default function ChartPage() {
           const sign      = isUp ? '+' : '';
           return (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'monospace', fontSize: '12px' }}>
-              <span>
-                <span style={{ fontSize: '11px', color: '#7d8590' }}>O </span>
-                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(open)}</span>
-              </span>
-              <span>
-                <span style={{ fontSize: '11px', color: '#7d8590' }}>H </span>
-                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(high)}</span>
-              </span>
-              <span>
-                <span style={{ fontSize: '11px', color: '#7d8590' }}>L </span>
-                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(low)}</span>
-              </span>
-              <span>
-                <span style={{ fontSize: '11px', color: '#7d8590' }}>C </span>
-                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(close)}</span>
-              </span>
-              <span>
-                <span style={{ fontSize: '11px', color: '#7d8590' }}>V </span>
-                <span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmtVol(volume)}</span>
-              </span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>O </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(open)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>H </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(high)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>L </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(low)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>C </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmt(close)}</span></span>
+              <span><span style={{ fontSize: '11px', color: '#7d8590' }}>V </span><span style={{ color: '#e6edf3', fontWeight: 500 }}>{fmtVol(volume)}</span></span>
               <span style={{
                 background: isUp ? '#1a2e1a' : '#2e1a1a',
                 border: `1px solid ${isUp ? '#3fb950' : '#f85149'}`,
                 borderRadius: '4px', padding: '2px 7px',
-                fontSize: '11px', fontWeight: 600,
-                color: isUp ? '#3fb950' : '#f85149',
+                fontSize: '11px', fontWeight: 600, color: isUp ? '#3fb950' : '#f85149',
               }}>
                 {sign}{fmt(change)} ({sign}{changePct.toFixed(2)}%)
               </span>
@@ -435,18 +469,15 @@ export default function ChartPage() {
           );
         })()}
 
-        {/* Right section */}
         {/* 5. Timezone pill */}
         <div ref={tzWrapperRef} style={{ position: 'relative', marginLeft: 'auto' }}>
           <button
             onClick={() => setTzOpen((v) => !v)}
             style={{
               display: 'flex', alignItems: 'center', gap: '5px',
-              background: '#1c2128',
-              border: `1px solid ${tzOpen ? '#00e5c3' : '#30363d'}`,
+              background: '#1c2128', border: `1px solid ${tzOpen ? '#00e5c3' : '#30363d'}`,
               borderRadius: '6px', height: '26px', padding: '0 8px',
-              fontSize: '11px', color: tzOpen ? '#e6edf3' : '#7d8590',
-              cursor: 'pointer',
+              fontSize: '11px', color: tzOpen ? '#e6edf3' : '#7d8590', cursor: 'pointer',
             }}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -467,13 +498,11 @@ export default function ChartPage() {
               minWidth: '200px', maxHeight: '320px', overflowY: 'auto',
             }}>
               {TIMEZONES.map((tz) => (
-                <button
-                  key={tz.label}
+                <button key={tz.label}
                   onClick={() => { setTimezone(tz.value); setTzOpen(false); }}
                   style={{
-                    width: '100%', display: 'flex', alignItems: 'center',
-                    justifyContent: 'space-between', gap: '8px',
-                    padding: '6px 12px',
+                    width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    gap: '8px', padding: '6px 12px',
                     background: timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label
                       ? 'rgba(0,229,195,0.08)' : 'transparent',
                     border: 'none', cursor: 'pointer', textAlign: 'left',
@@ -484,8 +513,8 @@ export default function ChartPage() {
                     (e.currentTarget as HTMLButtonElement).style.color = '#e6edf3';
                   }}
                   onMouseLeave={(e) => {
-                    const isActive = timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label;
-                    (e.currentTarget as HTMLButtonElement).style.background = isActive ? 'rgba(0,229,195,0.08)' : 'transparent';
+                    const isAct = timezone === tz.value && TIMEZONES.find((t) => t.value === timezone)?.label === tz.label;
+                    (e.currentTarget as HTMLButtonElement).style.background = isAct ? 'rgba(0,229,195,0.08)' : 'transparent';
                     (e.currentTarget as HTMLButtonElement).style.color = '#7d8590';
                   }}
                 >
@@ -545,12 +574,20 @@ export default function ChartPage() {
             key={ind.id}
             label={formatLabel(ind)}
             color={formatColor(ind)}
-            onRemove={() => setIndicators(indicators.filter((i) => i.id !== ind.id))}
+            active={activeIndicatorId === ind.id && drawerOpen}
+            onClick={() => handleChipClick(ind.id)}
+            onRemove={() => {
+              setIndicators(indicators.filter((i) => i.id !== ind.id));
+              if (activeIndicatorId === ind.id) {
+                setDrawerOpen(false);
+                setActiveIndicatorId(null);
+              }
+            }}
           />
         ))}
 
         <button
-          onClick={() => setModalOpen(true)}
+          onClick={handleAddClick}
           style={{
             display: 'flex', alignItems: 'center',
             background: 'transparent', border: '1px dashed #30363d',
@@ -571,51 +608,61 @@ export default function ChartPage() {
         </button>
       </div>
 
-      {/* ── Chart area ────────────────────────────────────────────────────── */}
-      <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
-        {error && (
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
-            <div style={{ textAlign: 'center' }}>
-              <p style={{ color: '#f85149', fontSize: '14px', marginBottom: '8px' }}>{error}</p>
-              <button
-                onClick={() => void load()}
-                style={{ fontSize: '12px', color: '#00e5c3', background: 'none', border: 'none', cursor: 'pointer' }}
-              >
-                Retry
-              </button>
+      {/* ── Chart row: canvas + drawer ────────────────────────────────────── */}
+      <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+
+        {/* Chart area */}
+        <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+          {error && (
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
+              <div style={{ textAlign: 'center' }}>
+                <p style={{ color: '#f85149', fontSize: '14px', marginBottom: '8px' }}>{error}</p>
+                <button
+                  onClick={() => void load()}
+                  style={{ fontSize: '12px', color: '#00e5c3', background: 'none', border: 'none', cursor: 'pointer' }}
+                >
+                  Retry
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {loading && !error && (
-          <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
-            <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
-          </div>
-        )}
+          {loading && !error && (
+            <div className="absolute inset-0 flex items-center justify-center z-10 bg-[var(--bg)]/80">
+              <div className="w-6 h-6 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+            </div>
+          )}
 
-        {!error && candles.length > 0 && (
-          <CandleChart
-            candles={candles}
-            indicators={visibleIndicators}
-            timezone={timezone}
-            fitTrigger={fitTrigger}
-            onCrosshairMove={setHoveredCandle}
-          />
-        )}
+          {!error && candles.length > 0 && (
+            <CandleChart
+              candles={candles}
+              indicators={visibleIndicators}
+              timezone={timezone}
+              fitTrigger={fitTrigger}
+              onCrosshairMove={setHoveredCandle}
+            />
+          )}
 
-        {!loading && !error && candles.length === 0 && (
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <p style={{ color: '#7d8590', fontSize: '14px' }}>No candle data yet — backfill may still be running</p>
-          </div>
-        )}
+          {!loading && !error && candles.length === 0 && (
+            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <p style={{ color: '#7d8590', fontSize: '14px' }}>No candle data yet — backfill may still be running</p>
+            </div>
+          )}
+        </div>
+
+        {/* Indicator drawer */}
+        <IndicatorDrawer
+          open={drawerOpen}
+          mode={drawerMode}
+          activeIndicatorId={activeIndicatorId}
+          indicators={indicators}
+          visibility={visibility}
+          onClose={handleDrawerClose}
+          onAdd={handleDrawerAdd}
+          onUpdate={handleDrawerUpdate}
+          onToggleVisibility={toggleVisibility}
+        />
       </div>
-
-      <IndicatorModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        indicators={indicators}
-        onChange={setIndicators}
-      />
     </div>
   );
 }
