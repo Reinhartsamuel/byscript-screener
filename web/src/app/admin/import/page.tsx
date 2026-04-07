@@ -16,9 +16,18 @@ const BATCH_LABEL = 100;   // threshold below which we do a single POST
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface ParsedFile {
-  name:  string;
-  rows:  ImportRow[];
-  error: string | null;
+  name:           string;
+  rows:           ImportRow[];
+  error:          string | null;
+  detectedSymbol: string | null;
+}
+
+// ─── Symbol extraction ────────────────────────────────────────────────────────
+
+function extractSymbolFromFilename(filename: string): string | null {
+  // Binance format: BTCUSDT-1h-2026-04-01.csv
+  const match = filename.match(/^([A-Z0-9]+)-\d/);
+  return match ? match[1]! : null;
 }
 
 interface ImportRow {
@@ -109,7 +118,6 @@ export default function AdminImportPage() {
   const [category,  setCategory]  = useState('crypto');
   const [provider,  setProvider]  = useState('binance');
   const [market,    setMarket]    = useState('futures');
-  const [symbol,    setSymbol]    = useState('BTCUSDT');
 
   const [files,     setFiles]     = useState<ParsedFile[]>([]);
   const [dragging,  setDragging]  = useState(false);
@@ -134,16 +142,18 @@ export default function AdminImportPage() {
 
     Array.from(fileList).forEach((file) => {
       if (!file.name.endsWith('.csv')) {
-        next.push({ name: file.name, rows: [], error: 'Not a .csv file' });
+        next.push({ name: file.name, rows: [], error: 'Not a .csv file', detectedSymbol: null });
         parsed++;
         if (parsed === total) setFiles((prev) => [...prev, ...next]);
         return;
       }
+      const detectedSymbol = extractSymbolFromFilename(file.name);
       const reader = new FileReader();
       reader.onload = (e) => {
         const text = (e.target?.result as string) ?? '';
         const { rows, error } = parseCSV(text);
-        next.push({ name: file.name, rows, error });
+        const fileError = error ?? (detectedSymbol === null ? 'Cannot detect symbol from filename' : null);
+        next.push({ name: file.name, rows, error: fileError, detectedSymbol });
         parsed++;
         if (parsed === total) setFiles((prev) => [...prev, ...next]);
       };
@@ -167,38 +177,47 @@ export default function AdminImportPage() {
   // ── Import ───────────────────────────────────────────────────────────────────
 
   const handleImport = async () => {
-    const validFiles = files.filter((f) => f.error === null && f.rows.length > 0);
-    if (!symbol.trim()) { setErrorMsg('Symbol is required'); return; }
+    const validFiles = files.filter((f) => f.error === null && f.rows.length > 0 && f.detectedSymbol);
     if (validFiles.length === 0) { setErrorMsg('No valid files to import'); return; }
 
-    const allRows = validFiles.flatMap((f) => f.rows);
-    const total   = allRows.length;
+    // Group files by detected symbol
+    const grouped = new Map<string, ImportRow[]>();
+    for (const f of validFiles) {
+      const sym = f.detectedSymbol!;
+      if (!grouped.has(sym)) grouped.set(sym, []);
+      grouped.get(sym)!.push(...f.rows);
+    }
+
+    const totalRows = validFiles.reduce((acc, f) => acc + f.rows.length, 0);
 
     setStatus('importing');
-    setTotalRows(total);
+    setTotalRows(totalRows);
     setProcessed(0);
     setProgress(0);
     setResult(null);
     setErrorMsg(null);
 
-    let cumInserted = 0;
-    let cumSkipped  = 0;
+    let cumInserted  = 0;
+    let cumSkipped   = 0;
+    let cumProcessed = 0;
 
     try {
-      // For large files send in CHUNK_SIZE chunks; otherwise single POST
-      const chunkSize = total > BATCH_LABEL ? CHUNK_SIZE : total;
+      for (const [sym, rows] of grouped.entries()) {
+        const total     = rows.length;
+        const chunkSize = total > BATCH_LABEL ? CHUNK_SIZE : total;
 
-      for (let i = 0; i < total; i += chunkSize) {
-        const chunk = allRows.slice(i, i + chunkSize);
-        const res = await postImport({ category, provider, market, symbol: symbol.trim().toUpperCase(), rows: chunk });
-        cumInserted += res.inserted;
-        cumSkipped  += res.skipped;
-        const done = Math.min(i + chunkSize, total);
-        setProcessed(done);
-        setProgress(Math.round((done / total) * 100));
+        for (let i = 0; i < total; i += chunkSize) {
+          const chunk = rows.slice(i, i + chunkSize);
+          const res = await postImport({ category, provider, market, symbol: sym, rows: chunk });
+          cumInserted  += res.inserted;
+          cumSkipped   += res.skipped;
+          cumProcessed += chunk.length;
+          setProcessed(cumProcessed);
+          setProgress(Math.round((cumProcessed / totalRows) * 100));
+        }
       }
 
-      setResult({ inserted: cumInserted, skipped: cumSkipped, total });
+      setResult({ inserted: cumInserted, skipped: cumSkipped, total: totalRows });
       setStatus('done');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Import failed');
@@ -208,8 +227,8 @@ export default function AdminImportPage() {
 
   // ── Derived ──────────────────────────────────────────────────────────────────
 
-  const validCount = files.filter((f) => f.error === null && f.rows.length > 0).length;
-  const canImport  = validCount > 0 && symbol.trim() !== '' && status !== 'importing';
+  const canImport = files.some((f) => f.error === null && f.rows.length > 0 && f.detectedSymbol)
+    && status !== 'importing';
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
@@ -268,19 +287,6 @@ export default function AdminImportPage() {
               </select>
             </div>
 
-            {/* Symbol */}
-            <div>
-              <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">
-                Symbol
-              </label>
-              <input
-                type="text"
-                value={symbol}
-                onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-                placeholder="BTCUSDT"
-                className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-indigo-500 outline-none font-mono"
-              />
-            </div>
           </div>
         </Card>
 
@@ -334,7 +340,26 @@ export default function AdminImportPage() {
                       </svg>
                     </span>
                   )}
-                  <span className="flex-1 font-mono text-xs text-[var(--text)] truncate">{f.name}</span>
+                  <span className="flex-1 font-mono text-xs text-[var(--text)] truncate">
+                    {f.name}
+                    {f.detectedSymbol ? (
+                      <span style={{
+                        fontSize: '11px', color: '#00e5c3', fontFamily: 'monospace',
+                        background: '#0d2420', border: '1px solid rgba(0,229,195,0.5)',
+                        borderRadius: '4px', padding: '1px 6px', marginLeft: '6px',
+                      }}>
+                        {f.detectedSymbol}
+                      </span>
+                    ) : (
+                      <span style={{
+                        fontSize: '11px', color: '#f85149', fontFamily: 'monospace',
+                        background: 'rgba(248,81,73,0.08)', border: '1px solid rgba(248,81,73,0.3)',
+                        borderRadius: '4px', padding: '1px 6px', marginLeft: '6px',
+                      }}>
+                        Symbol unknown
+                      </span>
+                    )}
+                  </span>
                   {f.error ? (
                     <span className="text-xs text-red-400 shrink-0">{f.error}</span>
                   ) : (
