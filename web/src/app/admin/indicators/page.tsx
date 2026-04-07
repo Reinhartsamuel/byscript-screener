@@ -153,7 +153,8 @@ export default function IndicatorsPage() {
       grid:       { vertLines: { color: '#1f2937' }, horzLines: { color: '#1f2937' } },
       crosshair:  { mode: CrosshairMode.Normal },
       timeScale:  { borderColor: '#374151', timeVisible: true, secondsVisible: false },
-      rightPriceScale: { borderColor: '#374151' },
+      rightPriceScale: { borderColor: '#374151', minimumWidth: 80 },
+      leftPriceScale:  { visible: false },
     };
   }
 
