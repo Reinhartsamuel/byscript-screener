@@ -306,6 +306,153 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+// ── buildFullPreview ──────────────────────────────────────────────────────────
+
+function buildFullPreview(
+  screener:  Screener,
+  customMsg: string,
+  vars:      Record<string, string>,
+  values:    ScreenerValues | null,
+): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let k = 0;
+
+  const line = (content: React.ReactNode) =>
+    nodes.push(<div key={k++} style={{ marginBottom: '2px' }}>{content}</div>);
+
+  const blank = () =>
+    nodes.push(<div key={k++} style={{ height: '6px' }} />);
+
+  const sectionLabel = (text: string) =>
+    nodes.push(
+      <div key={k++} style={{
+        fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em',
+        color: '#484f58', marginBottom: '3px', marginTop: '2px',
+      }}>
+        {text}
+      </div>
+    );
+
+  const mono = (text: string, color = '#c9d1d9') =>
+    <span style={{ fontFamily: 'monospace', color }}>{text}</span>;
+
+  // ── 1. Screener name (always) ────────────────────────────────────────────
+  line(
+    <span style={{ fontSize: '13px', fontWeight: 700, color: '#e6edf3' }}>
+      🔔 {screener.name}
+    </span>
+  );
+  blank();
+
+  // ── 2. Indicator values ──────────────────────────────────────────────────
+  if (screener.showIndicators !== false && values && Object.keys(values.indicators).length > 0) {
+    sectionLabel('INDICATORS');
+    for (const [key, val] of Object.entries(values.indicators)) {
+      if (val === null) continue;
+      if (typeof val === 'object') {
+        for (const [outKey, outVal] of Object.entries(val)) {
+          line(
+            <span>
+              {mono(`${indicatorKeyLabel(key, outKey)}: `, '#7d8590')}
+              {mono((outVal as number).toFixed(4), '#00e5c3')}
+            </span>
+          );
+        }
+      } else {
+        line(
+          <span>
+            {mono(`${indicatorKeyLabel(key)}: `, '#7d8590')}
+            {mono((val as number).toFixed(4), '#00e5c3')}
+          </span>
+        );
+      }
+    }
+    blank();
+  }
+
+  // ── 3. OHLCV values ──────────────────────────────────────────────────────
+  if (screener.showOhlcv !== false && values?.candle) {
+    // Collect OHLCV fields referenced in conditions; fall back to close only
+    const usedSet = new Set<string>();
+    for (const cond of screener.conditions) {
+      const lo = cond.left_operand  as OperandObj;
+      const ro = cond.right_operand as OperandObj;
+      if (lo.ohlcv) usedSet.add(lo.ohlcv);
+      if (ro.ohlcv) usedSet.add(ro.ohlcv);
+    }
+    const fieldOrder = ['open', 'high', 'low', 'close', 'volume'];
+    const toShow = usedSet.size > 0
+      ? fieldOrder.filter((f) => usedSet.has(f))
+      : ['close'];
+
+    sectionLabel('OHLCV');
+    const candle = values.candle;
+    const candleMap: Record<string, number> = {
+      open: candle.open, high: candle.high,
+      low:  candle.low,  close: candle.close, volume: candle.volume,
+    };
+    for (const field of toShow) {
+      const v = candleMap[field];
+      if (v !== undefined) {
+        line(
+          <span>
+            {mono(`${field.charAt(0).toUpperCase() + field.slice(1)}: `, '#7d8590')}
+            {mono(v.toFixed(field === 'volume' ? 4 : 2), '#e6edf3')}
+          </span>
+        );
+      }
+    }
+    blank();
+  }
+
+  // ── 4. Conditions ────────────────────────────────────────────────────────
+  if (screener.showConditions !== false) {
+    sectionLabel('CONDITIONS');
+    screener.conditions.forEach((cond, i) => {
+      const lo = cond.left_operand  as OperandObj;
+      const ro = cond.right_operand as OperandObj;
+      line(
+        <span>
+          {i > 0 && (
+            <span style={{
+              fontSize: '9px', fontWeight: 700, marginRight: '5px',
+              color: cond.logic_operator === 'OR' ? '#f7931a' : '#00e5c3',
+            }}>
+              {cond.logic_operator}
+            </span>
+          )}
+          {mono(operandLabel(lo), '#c9d1d9')}
+          {' '}
+          <span style={{ color: '#00e5c3', fontWeight: 600 }}>
+            {operatorLabel(cond.condition_type)}
+          </span>
+          {' '}
+          {mono(operandLabel(ro), '#c9d1d9')}
+        </span>
+      );
+    });
+    blank();
+  }
+
+  // ── 5. Custom message ────────────────────────────────────────────────────
+  if (customMsg.trim()) {
+    line(<span>{interpolatePreview(customMsg, vars)}</span>);
+    blank();
+  }
+
+  // ── 6. Timestamp + branding ──────────────────────────────────────────────
+  const now = new Date().toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit', month: 'short',
+    hour: '2-digit', minute: '2-digit',
+    hour12: false,
+  });
+  line(mono(now,                  '#484f58'));
+  line(mono('byScript Screener',  '#3d444d'));
+
+  return nodes;
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
 
 interface ScreenerDetailPanelProps {
@@ -640,39 +787,37 @@ export function ScreenerDetailPanel({
               />
 
               {/* Preview button + result */}
-              {customMsg.trim() && (
-                <div style={{ marginTop: '10px' }}>
-                  <button
-                    onClick={() => setShowPreview((v) => !v)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: '5px',
-                      background: 'transparent',
-                      border: '1px solid #30363d',
-                      borderRadius: '5px',
-                      color: '#7d8590', fontSize: '11px', fontWeight: 500,
-                      padding: '5px 10px', cursor: 'pointer',
-                      marginBottom: showPreview ? '8px' : 0,
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-                      <circle cx="12" cy="12" r="3"/>
-                    </svg>
-                    {showPreview ? 'Hide preview' : 'Preview message'}
-                  </button>
+              <div style={{ marginTop: '10px' }}>
+                <button
+                  onClick={() => setShowPreview((v) => !v)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: '5px',
+                    background: 'transparent',
+                    border: '1px solid #30363d',
+                    borderRadius: '5px',
+                    color: '#7d8590', fontSize: '11px', fontWeight: 500,
+                    padding: '5px 10px', cursor: 'pointer',
+                    marginBottom: showPreview ? '8px' : 0,
+                  }}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  {showPreview ? 'Hide preview' : 'Preview alert'}
+                </button>
 
-                  {showPreview && (
-                    <div style={{
-                      background: '#0d1117', border: '1px solid #21262d',
-                      borderRadius: '5px', padding: '8px 10px',
-                      fontSize: '12px', lineHeight: '1.7',
-                      fontFamily: 'monospace',
-                    }}>
-                      {interpolatePreview(customMsg, previewVars)}
-                    </div>
-                  )}
-                </div>
-              )}
+                {showPreview && (
+                  <div style={{
+                    background: '#0d1117', border: '1px solid #21262d',
+                    borderRadius: '5px', padding: '8px 10px',
+                    fontSize: '12px', lineHeight: '1.7',
+                    fontFamily: 'monospace',
+                  }}>
+                    {buildFullPreview(screener, customMsg, previewVars, values)}
+                  </div>
+                )}
+              </div>
             </div>
           </Section>
 
