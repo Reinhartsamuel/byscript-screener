@@ -216,7 +216,7 @@ async function handleUpdate(
       `${baseUrl}/sendMessage`,
       {
         chat_id:                  chatId,
-        text:                     '✅ <b>Account connected!</b>\n\nYour Screener App account is now linked. You\'ll receive EMA cross alerts here.',
+        text:                     '✅ <b>Account connected!</b>\n\nYour Screener App account is now linked. You\'ll receive screener alerts here.',
         parse_mode:               'HTML',
         disable_web_page_preview: true,
       },

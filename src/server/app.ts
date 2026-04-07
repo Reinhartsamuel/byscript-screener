@@ -208,7 +208,7 @@ export function createApp(): express.Application {
 
     const result = await sendToUser(
       conn.chatId,
-      '🔔 <b>Test Alert</b>\n\nYour Screener App notifications are working correctly!\n\n<i>This is a test message sent from your connected account.</i>',
+      '📊 <b>byScript Screener</b>\n\n✅ Notifications are working correctly.\n\n<i>You\'ll receive alerts here when your screener conditions are triggered.</i>',
     );
     res.json({ sent: result.ok });
   });
