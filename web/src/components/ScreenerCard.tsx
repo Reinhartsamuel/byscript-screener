@@ -3,21 +3,11 @@
 import React, { useRef, useState, useEffect } from 'react';
 import type { Screener } from '@/lib/api';
 
-// ── Asset colors ──────────────────────────────────────────────────────────────
-
 const ASSET_COLOR: Record<string, string> = {
   BTCUSDT: '#f7931a',
   ETHUSDT: '#627eea',
   SOLUSDT: '#9945ff',
 };
-
-const LOGIC_BG: Record<string, string> = {
-  BTCUSDT: 'rgba(247,147,26,0.12)',
-  ETHUSDT: 'rgba(98,126,234,0.12)',
-  SOLUSDT: 'rgba(153,69,255,0.12)',
-};
-
-// ── Abbreviation helpers ──────────────────────────────────────────────────────
 
 type Operand = { indicator?: string; output?: string; value?: number; ohlcv?: string };
 
@@ -26,9 +16,8 @@ function abbrIndicator(key: string): string {
   const params = Object.fromEntries(
     (paramsStr ?? '').split(',').filter(Boolean).map((p) => p.split('=') as [string, string])
   );
-  const t      = (type ?? '').toLowerCase();
+  const t = (type ?? '').toLowerCase();
   const length = params['length'] ?? params['periodK'] ?? params['fast'] ?? '';
-
   switch (t) {
     case 'ema':        return `EMA(${length})`;
     case 'sma':        return `SMA(${length})`;
@@ -43,18 +32,18 @@ function abbrIndicator(key: string): string {
 
 function abbrOperator(condType: string): string {
   switch (condType) {
-    case 'cross_above':      return 'cross.o';
-    case 'cross_below':      return 'cross.u';
-    case 'gt':
+    case 'cross_above':
     case 'above_indicator':
-    case 'above_level':      return '>';
-    case 'gte':              return '>=';
-    case 'lt':
+    case 'above_level':  return 'cross.o';
+    case 'cross_below':
     case 'below_indicator':
-    case 'below_level':      return '<';
-    case 'lte':              return '<=';
-    case 'equal':            return '==';
-    default:                 return condType;
+    case 'below_level':  return 'cross.u';
+    case 'gt':           return '>';
+    case 'gte':          return '>=';
+    case 'lt':           return '<';
+    case 'lte':          return '<=';
+    case 'equal':        return '==';
+    default:             return condType;
   }
 }
 
@@ -64,8 +53,6 @@ function abbrOperand(op: Operand): string {
   if (op.indicator)            return abbrIndicator(op.indicator);
   return '?';
 }
-
-// ── ActionMenu ────────────────────────────────────────────────────────────────
 
 interface ActionMenuProps {
   screener:    Screener;
@@ -88,78 +75,95 @@ function ActionMenu({ screener, onEdit, onToggle, onDuplicate, onDelete }: Actio
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  const item = (label: string, icon: React.ReactNode, onClick: () => void, danger = false) => (
+  const MenuItem = ({
+    label, onClick, danger = false, icon,
+  }: { label: string; onClick: () => void; danger?: boolean; icon: React.ReactNode }) => (
     <button
       onClick={() => { setOpen(false); onClick(); }}
-      className={[
-        'w-full flex items-center gap-2.5 px-3 py-2 text-xs transition-colors text-left',
-        danger
-          ? 'text-[var(--danger)] hover:bg-red-900/20'
-          : 'text-[var(--text)] hover:bg-[var(--surface-2)]',
-      ].join(' ')}
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
+        padding: '8px 12px',
+        fontSize: '12px',
+        color: danger ? '#f85149' : '#e6edf3',
+        background: 'transparent',
+        border: 'none',
+        cursor: 'pointer',
+        textAlign: 'left',
+      }}
+      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = danger ? 'rgba(248,81,73,0.1)' : '#1c2128'; }}
+      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
     >
-      <span className={danger ? 'text-[var(--danger)]' : 'text-[var(--text-muted)]'}>{icon}</span>
+      <span style={{ color: danger ? '#f85149' : '#7d8590', display: 'flex' }}>{icon}</span>
       {label}
     </button>
   );
 
-  const iconEdit = (
-    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  );
-  const iconDupe = (
-    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" strokeLinecap="round"/>
-    </svg>
-  );
-  const iconPause = (
-    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>
-    </svg>
-  );
-  const iconResume = (
-    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <polygon points="5 3 19 12 5 21 5 3"/>
-    </svg>
-  );
-  const iconDelete = (
-    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <polyline points="3 6 5 6 21 6" strokeLinecap="round"/>
-      <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6M10 11v6M14 11v6" strokeLinecap="round" strokeLinejoin="round"/>
-      <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" strokeLinecap="round"/>
-    </svg>
-  );
-
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} style={{ position: 'relative' }}>
       <button
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-        className="w-6 h-6 flex flex-col items-center justify-center gap-[3px] text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+        style={{
+          width: '24px', height: '24px',
+          display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center',
+          gap: '3px', background: 'transparent', border: 'none',
+          cursor: 'pointer', color: '#7d8590',
+        }}
+        onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#e6edf3'; }}
+        onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.color = '#7d8590'; }}
       >
-        <span className="w-[3px] h-[3px] rounded-full bg-current" />
-        <span className="w-[3px] h-[3px] rounded-full bg-current" />
-        <span className="w-[3px] h-[3px] rounded-full bg-current" />
+        {[0, 1, 2].map((i) => (
+          <span key={i} style={{ width: '3px', height: '3px', borderRadius: '50%', background: 'currentColor', display: 'block' }} />
+        ))}
       </button>
 
       {open && (
-        <div className="absolute right-0 bottom-8 z-20 w-40 bg-[var(--surface)] border border-[var(--border)] rounded-lg shadow-2xl overflow-hidden py-1">
-          {item('Edit', iconEdit, () => onEdit(screener))}
-          {item('Duplicate', iconDupe, () => onDuplicate(screener.id))}
-          {item(
-            screener.enabled ? 'Pause' : 'Resume',
-            screener.enabled ? iconPause : iconResume,
-            () => onToggle(screener.id),
-          )}
-          <div className="border-t border-[var(--border)] my-1" />
-          {item('Delete', iconDelete, () => onDelete(screener.id), true)}
+        <div style={{
+          position: 'absolute', right: 0, bottom: '28px', zIndex: 50,
+          width: '160px', background: '#161b22',
+          border: '1px solid #21262d', borderRadius: '8px',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.5)', overflow: 'hidden', padding: '4px 0',
+        }}>
+          <MenuItem label="Edit" onClick={() => onEdit(screener)} icon={
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          }/>
+          <MenuItem label="Duplicate" onClick={() => onDuplicate(screener.id)} icon={
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" strokeLinecap="round"/>
+            </svg>
+          }/>
+          <MenuItem
+            label={screener.enabled ? 'Pause' : 'Resume'}
+            onClick={() => onToggle(screener.id)}
+            icon={screener.enabled ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+              </svg>
+            )}
+          />
+          <div style={{ borderTop: '1px solid #21262d', margin: '4px 0' }} />
+          <MenuItem label="Delete" onClick={() => onDelete(screener.id)} danger icon={
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="3 6 5 6 21 6" strokeLinecap="round"/>
+              <path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6" strokeLinecap="round" strokeLinejoin="round"/>
+              <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2" strokeLinecap="round"/>
+            </svg>
+          }/>
         </div>
       )}
     </div>
   );
 }
-
-// ── ScreenerCard ──────────────────────────────────────────────────────────────
 
 interface ScreenerCardProps {
   screener:       Screener;
@@ -172,105 +176,138 @@ interface ScreenerCardProps {
 }
 
 export function ScreenerCard({
-  screener,
-  onEdit,
-  onToggle,
-  onDuplicate,
-  onDelete,
-  onToggleAlerts,
-  onClick,
+  screener, onEdit, onToggle, onDuplicate, onDelete, onToggleAlerts, onClick,
 }: ScreenerCardProps) {
-  const color   = ASSET_COLOR[screener.symbol] ?? '#00e5c3';
-  const logicBg = LOGIC_BG[screener.symbol]   ?? 'rgba(0,229,195,0.12)';
-  const ticker  = screener.symbol.replace('USDT', '');
+  const color    = ASSET_COLOR[screener.symbol] ?? '#00e5c3';
+  const ticker   = screener.symbol.replace('USDT', '');
   const alertsOn = screener.notificationsEnabled !== false;
-
   const visibleConds = screener.conditions.slice(0, 2);
   const extraCount   = screener.conditions.length - 2;
+  const logicBgColor = color + '1e'; // ~12% opacity
 
   return (
     <div
       onClick={() => onClick(screener)}
-      className="h-[180px] flex flex-col bg-[var(--surface)] border border-[var(--border)] rounded-lg overflow-hidden cursor-pointer transition-shadow duration-150 hover:shadow-[0_4px_16px_rgba(0,0,0,0.4)]"
       style={{
-        boxShadow:  '0 2px 4px rgba(0,0,0,0.4), 0 4px 12px rgba(0,0,0,0.3)',
+        height: '180px',
+        display: 'flex',
+        flexDirection: 'column',
+        background: '#161b22',
+        border: '1px solid #21262d',
         borderLeft: `3px solid ${color}`,
+        borderRadius: '8px',
+        overflow: 'hidden',
+        cursor: 'pointer',
+        boxShadow: '0 2px 4px rgba(0,0,0,0.5), 0 6px 16px rgba(0,0,0,0.35)',
+        transition: 'box-shadow 0.15s ease',
+      }}
+      onMouseEnter={(e) => {
+        (e.currentTarget as HTMLDivElement).style.boxShadow = '0 4px 8px rgba(0,0,0,0.6), 0 12px 28px rgba(0,0,0,0.45)';
+      }}
+      onMouseLeave={(e) => {
+        (e.currentTarget as HTMLDivElement).style.boxShadow = '0 2px 4px rgba(0,0,0,0.5), 0 6px 16px rgba(0,0,0,0.35)';
       }}
     >
-      {/* Body */}
-      <div className="flex-1 flex flex-col gap-1.5 px-3 pt-3 min-h-0 overflow-hidden">
-        {/* Name */}
-        <p className="text-sm font-semibold text-[var(--text)] truncate leading-tight">
+      {/* ── Body ── */}
+      <div style={{
+        flex: 1, display: 'flex', flexDirection: 'column',
+        padding: '12px 14px 8px 14px', gap: '6px',
+        overflow: 'hidden', minHeight: 0,
+      }}>
+        {/* Screener name */}
+        <p style={{
+          fontSize: '14px', fontWeight: 600, color: '#e6edf3',
+          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          lineHeight: '1.3', flexShrink: 0,
+        }}>
           {screener.name || `${ticker} ${screener.timeframe}`}
         </p>
 
         {/* Ticker + timeframe */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-bold tracking-wide" style={{ color }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.05em', color }}>
             {ticker}/USDT
           </span>
-          <span className="font-mono text-[10px] text-[var(--text-muted)] bg-[var(--bg)] border border-[var(--border)] px-1.5 py-px rounded-sm">
+          <span style={{
+            fontFamily: 'monospace', fontSize: '10px', color: '#7d8590',
+            background: '#0d1117', border: '1px solid #21262d',
+            padding: '1px 5px', borderRadius: '3px',
+          }}>
             {screener.timeframe}
           </span>
         </div>
 
         {/* Conditions */}
-        <div className="flex-1 flex flex-col gap-1 justify-center min-h-0 overflow-hidden">
-          {screener.conditions.length === 0 ? (
-            <p className="font-mono text-[10px] text-[var(--text-faint)] italic">No conditions</p>
-          ) : (
-            <>
-              {visibleConds.map((cond, i) => (
-                <div key={cond.id} className="flex items-center gap-1 font-mono text-[11px] text-[var(--text-muted)] overflow-hidden">
-                  {i > 0 && (
-                    <span
-                      className="text-[9px] font-bold tracking-wide px-1 py-px rounded-sm shrink-0"
-                      style={{ color, backgroundColor: logicBg }}
-                    >
-                      {cond.logic_operator}
-                    </span>
-                  )}
-                  <span className="truncate">
-                    {abbrOperand(cond.left_operand as Operand)}
-                    {' '}
-                    <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                      {abbrOperator(cond.condition_type)}
-                    </span>
-                    {' '}
-                    {abbrOperand(cond.right_operand as Operand)}
-                  </span>
-                </div>
-              ))}
-              {extraCount > 0 && (
-                <p className="text-[10px] text-[var(--text-faint)] font-mono">
-                  +{extraCount} more condition{extraCount > 1 ? 's' : ''}
-                </p>
+        <div style={{
+          flex: 1, display: 'flex', flexDirection: 'column',
+          gap: '4px', justifyContent: 'center',
+          overflow: 'hidden', minHeight: 0,
+        }}>
+          {visibleConds.map((cond, i) => (
+            <div key={cond.id} style={{
+              display: 'flex', alignItems: 'center', gap: '4px',
+              fontFamily: 'monospace', fontSize: '11px', color: '#7d8590',
+              overflow: 'hidden', flexShrink: 0,
+            }}>
+              {i > 0 && (
+                <span style={{
+                  fontSize: '9px', fontWeight: 700,
+                  letterSpacing: '0.06em',
+                  padding: '1px 4px', borderRadius: '3px',
+                  color, background: logicBgColor, flexShrink: 0,
+                }}>
+                  {cond.logic_operator}
+                </span>
               )}
-            </>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {abbrOperand(cond.left_operand as Operand)}
+                {' '}
+                <span style={{ color: '#00e5c3', fontWeight: 600 }}>
+                  {abbrOperator(cond.condition_type)}
+                </span>
+                {' '}
+                {abbrOperand(cond.right_operand as Operand)}
+              </span>
+            </div>
+          ))}
+          {extraCount > 0 && (
+            <p style={{ fontFamily: 'monospace', fontSize: '10px', color: '#3d444d', flexShrink: 0 }}>
+              +{extraCount} more condition{extraCount > 1 ? 's' : ''}
+            </p>
           )}
         </div>
       </div>
 
-      {/* Footer */}
+      {/* ── Footer ── */}
       <div
-        className="flex items-center justify-between px-3 py-2 border-t border-[var(--border)] shrink-0"
         onClick={(e) => e.stopPropagation()}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '7px 14px', borderTop: '1px solid #21262d', flexShrink: 0,
+        }}
       >
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[10px] font-bold tracking-widest uppercase text-[var(--text-muted)]">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+          <span style={{
+            fontFamily: 'monospace', fontSize: '10px', fontWeight: 700,
+            letterSpacing: '0.12em', textTransform: 'uppercase', color: '#7d8590',
+          }}>
             Alerts
           </span>
           <button
             onClick={() => onToggleAlerts(screener.id, !alertsOn)}
-            className={[
-              'relative w-7 h-[15px] rounded-full transition-colors duration-200 shrink-0',
-              alertsOn ? 'bg-[var(--accent)]' : 'bg-[var(--border-light)]',
-            ].join(' ')}
+            style={{
+              position: 'relative', width: '28px', height: '15px',
+              borderRadius: '99px', background: alertsOn ? '#00e5c3' : '#30363d',
+              border: 'none', cursor: 'pointer', transition: 'background 0.2s', flexShrink: 0,
+            }}
           >
-            <span className={[
-              'absolute top-[2px] w-[11px] h-[11px] rounded-full bg-white transition-all duration-200',
-              alertsOn ? 'right-[2px]' : 'left-[2px]',
-            ].join(' ')} />
+            <span style={{
+              position: 'absolute', top: '2px',
+              [alertsOn ? 'right' : 'left']: '2px',
+              width: '11px', height: '11px',
+              borderRadius: '50%', background: '#fff',
+              transition: 'left 0.2s, right 0.2s', display: 'block',
+            }} />
           </button>
         </div>
 
