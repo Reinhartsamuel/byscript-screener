@@ -205,10 +205,11 @@ export function ScreenerDetailPanel({
   const panelRef    = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [customMsg,  setCustomMsg]  = useState('');
-  const [savingMsg,  setSavingMsg]  = useState(false);
-  const [signals,    setSignals]    = useState<SignalEvent[]>([]);
-  const [loadingSig, setLoadingSig] = useState(false);
+  const [customMsg,   setCustomMsg]   = useState('');
+  const [savingMsg,   setSavingMsg]   = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [signals,     setSignals]     = useState<SignalEvent[]>([]);
+  const [loadingSig,  setLoadingSig]  = useState(false);
 
   // Sync when screener changes
   useEffect(() => {
@@ -248,6 +249,7 @@ export function ScreenerDetailPanel({
 
   const handleCustomMsg = (val: string) => {
     setCustomMsg(val);
+    setShowPreview(false);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
       if (!screener) return;
@@ -261,9 +263,8 @@ export function ScreenerDetailPanel({
 
   const ticker       = screener.symbol.replace('USDT', '');
   const isActive     = screener.enabled;
-  const previewVars  = buildPreviewVars(screener, values);
-  const availVars    = buildAvailableVarsList(screener);
-  const previewNodes = customMsg.trim() ? interpolatePreview(customMsg, previewVars) : null;
+  const previewVars = buildPreviewVars(screener, values);
+  const availVars   = buildAvailableVarsList(screener);
 
   return (
     <>
@@ -484,20 +485,41 @@ export function ScreenerDetailPanel({
               </p>
               {customMsg.trim() && (
                 <div style={{ marginTop: '10px' }}>
-                  <span style={{
-                    fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em',
-                    textTransform: 'uppercase', color: '#484f58',
-                    display: 'block', marginBottom: '5px',
-                  }}>
-                    Preview
-                  </span>
-                  <div style={{
-                    background: '#0d1117', border: '1px solid #21262d',
-                    borderRadius: '5px', padding: '8px 10px',
-                    fontSize: '12px', lineHeight: '1.7', fontFamily: 'monospace',
-                  }}>
-                    {previewNodes}
-                  </div>
+                  <button
+                    onClick={() => setShowPreview((v) => !v)}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '5px',
+                      background: 'transparent',
+                      border: '1px solid #30363d',
+                      borderRadius: '5px',
+                      color: '#7d8590',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      padding: '5px 10px',
+                      cursor: 'pointer',
+                      marginBottom: showPreview ? '8px' : 0,
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                      <circle cx="12" cy="12" r="3"/>
+                    </svg>
+                    {showPreview ? 'Hide preview' : 'Preview message'}
+                  </button>
+
+                  {showPreview && (
+                    <div style={{
+                      background: '#0d1117',
+                      border: '1px solid #21262d',
+                      borderRadius: '5px',
+                      padding: '8px 10px',
+                      fontSize: '12px',
+                      lineHeight: '1.7',
+                      fontFamily: 'monospace',
+                    }}>
+                      {interpolatePreview(customMsg, previewVars)}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
