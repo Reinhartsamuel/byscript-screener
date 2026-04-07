@@ -93,10 +93,6 @@ export class AssetEngine {
 
   stop(): void {
     this.stopped = true;
-    for (const s of this.screeners) {
-      const status = appStatus.scannerStatus[`${this.symbol}:${s.timeframe}`];
-      if (status) status.wsConnected = false;
-    }
   }
 
   // ─── Main entry ──────────────────────────────────────────────────────────────
@@ -227,21 +223,7 @@ export class AssetEngine {
   // ─── Pipeline ─────────────────────────────────────────────────────────────────
 
   private async _processPipeline(screener: RuntimeScreener, candle: Candle): Promise<void> {
-    const pk = `${this.symbol}:${screener.timeframe}`;
-
-    // Status update
-    if (!appStatus.scannerStatus[pk]) {
-      appStatus.scannerStatus[pk] = {
-        wsConnected:         false,
-        lastCandleCloseTime: null,
-        lastSignalKey:       null,
-        emaFast:             screener.emaFast,
-        emaSlow:             screener.emaSlow,
-      };
-    }
-    const status = appStatus.scannerStatus[pk]!;
-    status.wsConnected         = true;
-    status.lastCandleCloseTime = candle.closeTime;
+    appStatus.wsConnected = true;
 
     const candleInput: CandleInput = {
       openTime: candle.openTime,
@@ -311,9 +293,6 @@ export class AssetEngine {
       logger.warn(`[AssetEngine] duplicate skipped: ${signal.eventKey}`);
       return;
     }
-
-    appStatus.lastSignalKey = signal.eventKey;
-    status.lastSignalKey    = signal.eventKey;
 
     try {
       await dispatchAlert(signal, screener.emaFast, screener.emaSlow);

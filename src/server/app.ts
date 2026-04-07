@@ -1,8 +1,6 @@
 import express, { Request, Response } from 'express';
 import { config } from '../config/env';
-import { expandedPairs } from '../config/scanPairs';
-import { getRecentSignals } from '../persistence/repositories/signalRepo';
-import { getEmaState } from '../persistence/redis';
+import { query } from '../persistence/db';
 import { logger } from '../utils/logger';
 import {
   getConnection,
@@ -18,41 +16,42 @@ import { adminRouter } from './routes/adminRoutes';
 
 // ─── AppStatus ────────────────────────────────────────────────────────────────
 
-/** Per-scanner live status tracked by Scanner.onCandle() and Scanner.stop() */
-export interface ScannerStatus {
-  wsConnected:         boolean;
-  lastCandleCloseTime: number | null;
-  lastSignalKey:       string | null;
-  emaFast:             number;
-  emaSlow:             number;
-}
-
 /**
  * Shared mutable status object.
- * Updated by Scanner (per-pair fields), MultiFeed (wsConnected),
- * HistoricalFeed (replay fields), and Telegram dispatcher.
+ * Updated by BinanceMultiFeed, AssetEngine, index.ts, and Telegram dispatcher.
  */
 export const appStatus = {
-  // ── Per-scanner state — keyed by "SYMBOL:timeframe" e.g. "BTCUSDT:1m" ──────
-  scannerStatus: {} as Record<string, ScannerStatus>,
+  // ── WebSocket ─────────────────────────────────────────────────────────────
+  wsConnected: false,
+  wsSymbols:   [] as string[],
 
-  // ── Overall / provider-level ───────────────────────────────────────────────
-  /** True when at least one scanner is receiving candles */
-  wsConnected:     false,
-  /** Most recent signal key across all scanners (for quick-glance monitoring) */
-  lastSignalKey:   null as string | null,
+  // ── Last candle received per symbol (epoch ms) ────────────────────────────
+  lastCandle: {} as Record<string, number>,
 
-  // ── Infrastructure ─────────────────────────────────────────────────────────
+  // ── Screener counts ───────────────────────────────────────────────────────
+  activeScreeners: 0,
+
+  // ── Recent signals (last 20, populated per /status request) ──────────────
+  recentSignals: [] as Array<{
+    id:         number;
+    symbol:     string;
+    timeframe:  string;
+    signalType: string;
+    price:      number;
+    createdAt:  string;
+  }>,
+
+  // ── Infrastructure ────────────────────────────────────────────────────────
   redisReady:    false,
   postgresReady: false,
 
-  // ── Historical replay ──────────────────────────────────────────────────────
+  // ── Telegram ──────────────────────────────────────────────────────────────
+  lastTelegramStatus: null as 'sent' | 'failed' | 'suppressed' | null,
+
+  // ── Historical replay ─────────────────────────────────────────────────────
   replayCandlesTotal:     0,
   replayCandlesProcessed: 0,
   replayCompleted:        false,
-
-  // ── Telegram ───────────────────────────────────────────────────────────────
-  lastTelegramStatus: null as 'sent' | 'failed' | 'suppressed' | null,
 };
 
 // ─── Express App ──────────────────────────────────────────────────────────────
@@ -90,138 +89,62 @@ export function createApp(): express.Application {
   // ── Status ────────────────────────────────────────────────────────────────
   app.get('/status', async (_req: Request, res: Response) => {
     try {
-      const isReplay = config.flags.historicalReplay;
+      // Fetch active screener count from DB
+      let activeScreeners = 0;
+      try {
+        const rows = await query<{ count: string }>(
+          `SELECT COUNT(*) AS count FROM screener_configs WHERE enabled = TRUE AND user_id IS NOT NULL`,
+        );
+        activeScreeners = parseInt(rows[0]?.count ?? '0', 10);
+      } catch { /* ignore — DB may not be ready yet */ }
 
-      // ── Per-pair EMA states (parallel, non-fatal) ──────────────────────────
-      let pairs: ReturnType<typeof expandedPairs> = [];
-      let emaStates: (Awaited<ReturnType<typeof getEmaState>>)[] = [];
-
-      if (!isReplay) {
-        try {
-          pairs = expandedPairs();
-          emaStates = await Promise.all(
-            pairs.map((p) =>
-              getEmaState(p.symbol, p.timeframe).catch(() => null),
-            ),
-          );
-        } catch {
-          // scan_config.json missing or invalid — degrade gracefully
-        }
-      } else {
-        // Replay: single scanner, use config.scanner fields
-        pairs = [{
-          symbol:    config.scanner.symbol,
-          timeframe: config.scanner.timeframe,
-          emaFast:   config.scanner.emaFast,
-          emaSlow:   config.scanner.emaSlow,
-          pairKey:   `${config.scanner.symbol}:${config.scanner.timeframe}`,
-        }];
-        emaStates = [await getEmaState(config.scanner.symbol, config.scanner.timeframe).catch(() => null)];
-      }
-
-      // ── Build per-scanner breakdown ────────────────────────────────────────
-      const scannersOut: Record<string, object> = {};
-      for (let i = 0; i < pairs.length; i++) {
-        const pair      = pairs[i];
-        const emaState  = emaStates[i] ?? null;
-        if (!pair) continue;
-        const status    = appStatus.scannerStatus[pair.pairKey];
-
-        scannersOut[pair.pairKey] = {
-          symbol:              pair.symbol,
-          timeframe:           pair.timeframe,
-          emaFast:             pair.emaFast,
-          emaSlow:             pair.emaSlow,
-          wsConnected:         status?.wsConnected        ?? false,
-          lastCandleCloseTime: status?.lastCandleCloseTime != null
-            ? new Date(status.lastCandleCloseTime).toISOString()
-            : null,
-          lastSignalKey:       status?.lastSignalKey ?? null,
-          emaState,
-        };
-      }
-
-      // ── Aggregate feed health ──────────────────────────────────────────────
-      const allStatuses  = Object.values(appStatus.scannerStatus);
-      const activeCount  = allStatuses.filter((s) => s.wsConnected).length;
-      const totalCount   = pairs.length;
-      const providerLabel = isReplay
-        ? 'historical_replay'
-        : 'binance_websocket';
-
-      // ── Recent signals (Postgres, may be empty) ────────────────────────────
-      const recentSignals = await getRecentSignals(5);
+      // Fetch recent signals from DB
+      let recentSignals: typeof appStatus.recentSignals = [];
+      try {
+        const rows = await query<{
+          id:          number;
+          symbol:      string;
+          timeframe:   string;
+          signal_type: string;
+          price:       string;
+          created_at:  string;
+        }>(
+          `SELECT id, symbol, timeframe, signal_type, price, created_at
+           FROM screener_signal_events
+           ORDER BY created_at DESC
+           LIMIT 20`,
+        );
+        recentSignals = rows.map((r) => ({
+          id:         r.id,
+          symbol:     r.symbol,
+          timeframe:  r.timeframe,
+          signalType: r.signal_type,
+          price:      parseFloat(r.price),
+          createdAt:  r.created_at,
+        }));
+      } catch { /* ignore */ }
 
       res.json({
-        mode: isReplay ? 'historical_replay' : 'live',
-
-        ...(isReplay && {
-          replay: {
-            file:             config.replay.file,
-            intervalMs:       config.replay.intervalMs,
-            candlesTotal:     appStatus.replayCandlesTotal,
-            candlesProcessed: appStatus.replayCandlesProcessed,
-            completed:        appStatus.replayCompleted,
-          },
-        }),
-
-        feed: isReplay
-          ? {
-              provider:       'historical_replay',
-              wsConnected:    false,
-              liveFeed:       false,
-              totalScanners:  1,
-              activeScanners: appStatus.replayCandlesProcessed > 0 ? 1 : 0,
-            }
-          : {
-              provider:       providerLabel,
-              wsConnected:    appStatus.wsConnected,
-              liveFeed:       true,
-              totalScanners:  totalCount,
-              activeScanners: activeCount,
-              lastSignalKey:  appStatus.lastSignalKey,
-            },
-
-        scanners: scannersOut,
-
+        mode:        'live',
+        wsConnected: appStatus.wsConnected,
+        symbols:     appStatus.wsSymbols,
+        lastCandle:  appStatus.lastCandle,
+        activeScreeners,
         dependencies: {
           redis: {
-            enabled: !config.flags.redisDisabled,
-            ready:   config.flags.redisDisabled ? null : appStatus.redisReady,
-            note:    config.flags.redisDisabled ? 'in-memory fallback active' : undefined,
+            enabled: true,
+            ready:   appStatus.redisReady,
           },
           postgres: {
-            enabled: !config.flags.postgresDisabled,
-            ready:   config.flags.postgresDisabled ? null : appStatus.postgresReady,
-            note:    config.flags.postgresDisabled ? 'persistence disabled' : undefined,
+            enabled: true,
+            ready:   appStatus.postgresReady,
           },
           telegram: {
-            enabled:        !config.flags.telegramDisabled,
-            configured:     config.telegram.configured,
-            lastSendStatus: appStatus.lastTelegramStatus,
-            note: config.flags.telegramDisabled
-              ? 'messages are only logged'
-              : !config.telegram.configured
-                ? 'credentials missing — set TELEGRAM_BOT_TOKEN'
-                : undefined,
+            enabled:    !config.flags.telegramDisabled,
+            configured: Boolean(config.telegram.botToken && config.telegram.chatId),
           },
         },
-
-        flags: {
-          redisDisabled:    config.flags.redisDisabled,
-          postgresDisabled: config.flags.postgresDisabled,
-          telegramDisabled: config.flags.telegramDisabled,
-          dryRun:           config.flags.dryRun,
-          historicalReplay: config.flags.historicalReplay,
-        },
-
-        recentSignals: recentSignals.map((s) => ({
-          id:              s.id,
-          signalType:      s.signal_type,
-          candleCloseTime: s.candle_close_time,
-          price:           s.price,
-          createdAt:       s.created_at,
-        })),
+        recentSignals,
       });
     } catch (err: unknown) {
       logger.error('[Server] /status error:', err);

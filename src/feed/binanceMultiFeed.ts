@@ -174,8 +174,9 @@ export class BinanceMultiFeed {
 
     ws.on('open', () => {
       logger.info('[BinanceMultiFeed] Combined stream connected');
-      appStatus.wsConnected  = true;
-      this.reconnectDelay    = RECONNECT_BASE_MS;
+      appStatus.wsConnected = true;
+      appStatus.wsSymbols   = this.uniqueSymbols();
+      this.reconnectDelay   = RECONNECT_BASE_MS;
       this.startHeartbeat(ws);
     });
 
@@ -217,7 +218,10 @@ export class BinanceMultiFeed {
       };
 
       insertCandle(candle, 'binance', 'crypto', 'futures')
-        .then(() => logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`))
+        .then(() => {
+          logger.info(`[BinanceMultiFeed] Insert OK: ${candle.symbol}`);
+          appStatus.lastCandle[candle.symbol] = candle.closeTime;
+        })
         .catch((err: unknown) => logger.error('[BinanceMultiFeed] Insert FAILED:', err));
 
       // Fan-out to all registered handlers for this symbol

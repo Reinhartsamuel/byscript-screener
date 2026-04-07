@@ -158,9 +158,6 @@ export class Scanner {
 
   stop(): void {
     this.feed.stop();
-    const pk = `${this.cfg.symbol}:${this.cfg.timeframe}`;
-    const status = appStatus.scannerStatus[pk];
-    if (status) status.wsConnected = false;
   }
 
   private async onCandle(candle: Candle): Promise<void> {
@@ -173,21 +170,6 @@ export class Scanner {
     if ((candle.closeTime + 1) % tfMs !== 0) return;
 
     appStatus.wsConnected = true;
-
-    // Per-scanner status (keyed by "SYMBOL:timeframe")
-    const pk = `${this.cfg.symbol}:${this.cfg.timeframe}`;
-    if (!appStatus.scannerStatus[pk]) {
-      appStatus.scannerStatus[pk] = {
-        wsConnected:         false,
-        lastCandleCloseTime: null,
-        lastSignalKey:       null,
-        emaFast:             this.cfg.emaFast,
-        emaSlow:             this.cfg.emaSlow,
-      };
-    }
-    const scanStatus = appStatus.scannerStatus[pk]!;
-    scanStatus.wsConnected         = true;
-    scanStatus.lastCandleCloseTime = candle.closeTime;
 
     const price = candle.close;
 
@@ -279,10 +261,6 @@ export class Scanner {
       return;
     }
 
-    appStatus.lastSignalKey = signal.eventKey;
-    const pkSig = `${this.cfg.symbol}:${this.cfg.timeframe}`;
-    const sigStatus = appStatus.scannerStatus[pkSig];
-    if (sigStatus) sigStatus.lastSignalKey = signal.eventKey;
 
     // ── Dispatch alert ──────────────────────────────────────────────────────
     try {
