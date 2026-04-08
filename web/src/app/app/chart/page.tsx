@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import { getCandles, type CandleBar } from '@/lib/api';
+import { getCandles, getInventory, type CandleBar, type InventoryAsset } from '@/lib/api';
 import { useIndicators } from '@/contexts/IndicatorContext';
 import { IndicatorDrawer } from '@/components/IndicatorDrawer';
 import type { IndicatorConfig } from '@/lib/indicators';
@@ -97,11 +97,68 @@ const TIMEZONES = [
   { label: '(UTC+12) Fiji',                  value: 'Pacific/Fiji' },
 ];
 
-const PAIRS = [
-  { symbol: 'BTCUSDT', label: 'BTC/USDT', name: 'Bitcoin',  color: '#f7931a' },
-  { symbol: 'ETHUSDT', label: 'ETH/USDT', name: 'Ethereum', color: '#627eea' },
-  { symbol: 'SOLUSDT', label: 'SOL/USDT', name: 'Solana',   color: '#9945ff' },
+// ─── Asset color / label / name helpers ──────────────────────────────────────
+
+const KNOWN_COLORS: Record<string, string> = {
+  // Crypto
+  BTCUSDT: '#f7931a', ETHUSDT: '#627eea', SOLUSDT: '#9945ff',
+  BNBUSDT: '#f3ba2f', XRPUSDT: '#346aa9', ADAUSDT: '#0033ad',
+  DOGEUSDT: '#c2a633', AVAXUSDT: '#e84142', DOTUSDT: '#e6007a',
+  LINKUSDT: '#2a5ada', MATICUSDT: '#8247e5', LTCUSDT: '#b8b8b8',
+  UNIUSDT: '#ff007a', ATOMUSDT: '#2e3148', ETCUSDT: '#328332',
+  XLMUSDT: '#000000', TRXUSDT: '#e8112d', NEARUSDT: '#00c08b',
+  ALGOUSDT: '#000000', VETUSDT: '#15bdff', FILUSDT: '#0090ff',
+  AAVEUSDT: '#b6509e', SNXUSDT: '#00d1ff', COMPUSDT: '#00d395',
+  MKRUSDT: '#1aab9b', SUSHIUSDT: '#fa52a0', YFIUSDT: '#006ae3',
+  // Commodities
+  XAUUSD: '#f5c542', XAGUSD: '#c0c0c0', XPTUSD: '#e5e4e2', XPDUSD: '#c4a000',
+  CLUSD: '#3e5c8c', GCUSD: '#f5c542',
+  // Forex
+  EURUSD: '#003399', GBPUSD: '#cf142b', USDJPY: '#bc002d',
+  AUDUSD: '#00843d', USDCAD: '#ff0000', USDCHF: '#ff0000',
+  NZDUSD: '#00843d', EURGBP: '#003399', EURJPY: '#003399',
+};
+
+const HASH_PALETTE = [
+  '#e05c5c', '#e07c5c', '#e0a05c', '#e0c85c',
+  '#a8e05c', '#5ce07c', '#5ce0b8', '#5cb8e0',
+  '#5c7ce0', '#8c5ce0', '#c05ce0', '#e05cb0',
+  '#5ce0e0', '#c8a05c', '#5ca0c8', '#a05ce0',
 ];
+
+function getAssetColor(symbol: string): string {
+  if (KNOWN_COLORS[symbol]) return KNOWN_COLORS[symbol]!;
+  let hash = 5381;
+  for (let i = 0; i < symbol.length; i++) {
+    hash = ((hash << 5) + hash) ^ symbol.charCodeAt(i);
+    hash = hash >>> 0;
+  }
+  return HASH_PALETTE[hash % HASH_PALETTE.length]!;
+}
+
+function getAssetLabel(symbol: string): string {
+  if (/^[A-Z]{6}$/.test(symbol)) return `${symbol.slice(0, 3)}/${symbol.slice(3)}`;
+  const quoteTokens = ['USDT', 'BUSD', 'BTC', 'ETH', 'BNB', 'USD'];
+  for (const quote of quoteTokens) {
+    if (symbol.endsWith(quote) && symbol.length > quote.length)
+      return `${symbol.slice(0, symbol.length - quote.length)}/${quote}`;
+  }
+  return symbol;
+}
+
+const KNOWN_NAMES: Record<string, string> = {
+  BTCUSDT: 'Bitcoin',   ETHUSDT: 'Ethereum',  SOLUSDT: 'Solana',
+  BNBUSDT: 'BNB',       XRPUSDT: 'Ripple',    ADAUSDT: 'Cardano',
+  DOGEUSDT: 'Dogecoin', AVAXUSDT: 'Avalanche', DOTUSDT: 'Polkadot',
+  LINKUSDT: 'Chainlink', MATICUSDT: 'Polygon', LTCUSDT: 'Litecoin',
+  UNIUSDT: 'Uniswap',   ATOMUSDT: 'Cosmos',   XAUUSD: 'Gold',
+  XAGUSD: 'Silver',     EURUSD: 'Euro',        GBPUSD: 'Pound',
+  USDJPY: 'Yen',        AUDUSD: 'Aussie',
+};
+
+function getAssetName(symbol: string): string {
+  return KNOWN_NAMES[symbol] ?? symbol;
+}
 
 const TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
@@ -246,6 +303,7 @@ export default function ChartPage() {
   const [symbol,     setSymbol]     = useState('BTCUSDT');
   const [timeframe,  setTimeframe]  = useState('1h');
   const [candles,    setCandles]    = useState<CandleBar[]>([]);
+  const [assets,     setAssets]     = useState<InventoryAsset[]>([]);
   const [loading,    setLoading]    = useState(true);
   const [error,      setError]      = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -362,18 +420,44 @@ export default function ChartPage() {
     };
   }, [tzOpen]);
 
+  // Load inventory on mount
+  useEffect(() => {
+    void getInventory().then((inv) => {
+      const seen   = new Set<string>();
+      const unique = inv.filter((a) => {
+        if (seen.has(a.symbol)) return false;
+        seen.add(a.symbol);
+        return true;
+      });
+      setAssets(unique);
+    });
+  }, []);
+
+  // Switch to first available asset if current symbol isn't in inventory
+  useEffect(() => {
+    if (assets.length > 0 && !assets.find((a) => a.symbol === symbol)) {
+      setSymbol(assets[0]!.symbol);
+    }
+  }, [assets]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const bars = await getCandles(symbol, timeframe, CANDLE_LIMIT);
+      const asset = assets.find((a) => a.symbol === symbol);
+      const bars = await getCandles(
+        symbol, timeframe, CANDLE_LIMIT,
+        asset?.provider  ?? 'binance',
+        asset?.category  ?? 'crypto',
+        asset?.market    ?? 'futures',
+      );
       setCandles(bars);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load candles');
     } finally {
       setLoading(false);
     }
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, assets]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -584,8 +668,11 @@ export default function ChartPage() {
 
   // ── Derived ──────────────────────────────────────────────────────────────────
 
-  const activePair = PAIRS.find((p) => p.symbol === symbol);
-  const tzLabel    = TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone;
+  const activeAsset    = assets.find((a) => a.symbol === symbol);
+  const activePairColor = getAssetColor(symbol);
+  const activePairLabel = getAssetLabel(symbol);
+  void activeAsset; // referenced via assets lookup in load callback
+  const tzLabel        = TIMEZONES.find((tz) => tz.value === timezone)?.label ?? timezone;
 
   // ── Render ───────────────────────────────────────────────────────────────────
 
@@ -609,9 +696,9 @@ export default function ChartPage() {
               borderRadius: '6px', height: '30px', padding: '0 10px', cursor: 'pointer',
             }}
           >
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: activePair?.color ?? '#7d8590' }} />
+            <span style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: activePairColor }} />
             <span style={{ fontSize: '13px', fontWeight: 600, color: '#e6edf3' }}>
-              {activePair?.label ?? symbol}
+              {activePairLabel}
             </span>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#7d8590" strokeWidth="2.5"
               style={{ transform: pickerOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>
@@ -625,29 +712,36 @@ export default function ChartPage() {
               background: '#111118', border: '1px solid #21262d', borderRadius: '8px',
               boxShadow: '0 8px 24px rgba(0,0,0,0.5)', padding: '4px 0', minWidth: '176px',
             }}>
-              {PAIRS.map((p) => (
-                <button key={p.symbol}
-                  onClick={() => { setSymbol(p.symbol); setPickerOpen(false); }}
-                  style={{
-                    width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
-                    padding: '8px 12px', background: symbol === p.symbol ? 'rgba(0,229,195,0.08)' : 'transparent',
-                    border: 'none', cursor: 'pointer', textAlign: 'left',
-                  }}
-                  onMouseEnter={(e) => { if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)'; }}
-                  onMouseLeave={(e) => { if (symbol !== p.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
-                >
-                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color, flexShrink: 0 }} />
-                  <div>
-                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#e6edf3', lineHeight: '1.2' }}>{p.label}</div>
-                    <div style={{ fontSize: '10px', color: '#7d8590', lineHeight: '1.2' }}>{p.name}</div>
-                  </div>
-                  {symbol === p.symbol && (
-                    <svg style={{ marginLeft: 'auto', flexShrink: 0 }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00e5c3" strokeWidth="2.5">
-                      <polyline points="20 6 9 17 4 12"/>
-                    </svg>
-                  )}
-                </button>
-              ))}
+              {assets.length === 0 ? (
+                <div style={{ padding: '12px', fontSize: '12px', color: '#7d8590' }}>Loading assets…</div>
+              ) : assets.map((a) => {
+                const color = getAssetColor(a.symbol);
+                const label = getAssetLabel(a.symbol);
+                const name  = getAssetName(a.symbol);
+                return (
+                  <button key={a.symbol}
+                    onClick={() => { setSymbol(a.symbol); setPickerOpen(false); }}
+                    style={{
+                      width: '100%', display: 'flex', alignItems: 'center', gap: '10px',
+                      padding: '8px 12px', background: symbol === a.symbol ? 'rgba(0,229,195,0.08)' : 'transparent',
+                      border: 'none', cursor: 'pointer', textAlign: 'left',
+                    }}
+                    onMouseEnter={(e) => { if (symbol !== a.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.04)'; }}
+                    onMouseLeave={(e) => { if (symbol !== a.symbol) (e.currentTarget as HTMLButtonElement).style.background = 'transparent'; }}
+                  >
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: color, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: '#e6edf3', lineHeight: '1.2' }}>{label}</div>
+                      <div style={{ fontSize: '10px', color: '#7d8590', lineHeight: '1.2' }}>{name}</div>
+                    </div>
+                    {symbol === a.symbol && (
+                      <svg style={{ marginLeft: 'auto', flexShrink: 0 }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00e5c3" strokeWidth="2.5">
+                        <polyline points="20 6 9 17 4 12"/>
+                      </svg>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

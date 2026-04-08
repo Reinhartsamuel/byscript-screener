@@ -298,6 +298,28 @@ export async function getCandleInventory(): Promise<CandleInventoryRow[]> {
   return [];
 }
 
+export interface InventoryAsset {
+  symbol:    string;
+  category:  string;
+  provider:  string;
+  market:    string;
+  timeframe: string;
+  count:     number;
+  oldest:    number | null;
+  newest:    number | null;
+}
+
+export async function getInventory(): Promise<InventoryAsset[]> {
+  try {
+    const res = await fetch('/api/backend/candles/inventory', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const json = await res.json() as { data: InventoryAsset[] };
+    return json.data ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function getCandles(
   symbol:    string,
   timeframe: string,
