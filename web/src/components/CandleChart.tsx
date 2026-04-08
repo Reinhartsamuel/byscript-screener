@@ -599,20 +599,40 @@ export function CandleChart({
       }
 
       // ── Responsive resize ─────────────────────────────────────────────────────
-      const ro = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const w = Math.floor(entry.contentRect.width);
-          const h = Math.floor(entry.contentRect.height);
-          if (entry.target === containerRef.current)
-            chartRef.current?.applyOptions({ width: w, height: h });
-          else if (entry.target === rsiContainerRef.current)
-            rsiChartRef.current?.applyOptions({ width: w, height: h });
-          else if (entry.target === macdContainerRef.current)
-            macdChartRef.current?.applyOptions({ width: w, height: h });
-          else if (entry.target === stochContainerRef.current)
-            stochChartRef.current?.applyOptions({ width: w, height: h });
-          else if (entry.target === atrContainerRef.current)
-            atrChartRef.current?.applyOptions({ width: w, height: h });
+      const ro = new ResizeObserver(() => {
+        try {
+          if (containerRef.current && chartRef.current) {
+            chartRef.current.applyOptions({
+              width:  containerRef.current.clientWidth,
+              height: containerRef.current.clientHeight,
+            });
+          }
+          if (rsiContainerRef.current && rsiChartRef.current) {
+            rsiChartRef.current.applyOptions({
+              width:  rsiContainerRef.current.clientWidth,
+              height: rsiContainerRef.current.clientHeight,
+            });
+          }
+          if (macdContainerRef.current && macdChartRef.current) {
+            macdChartRef.current.applyOptions({
+              width:  macdContainerRef.current.clientWidth,
+              height: macdContainerRef.current.clientHeight,
+            });
+          }
+          if (stochContainerRef.current && stochChartRef.current) {
+            stochChartRef.current.applyOptions({
+              width:  stochContainerRef.current.clientWidth,
+              height: stochContainerRef.current.clientHeight,
+            });
+          }
+          if (atrContainerRef.current && atrChartRef.current) {
+            atrChartRef.current.applyOptions({
+              width:  atrContainerRef.current.clientWidth,
+              height: atrContainerRef.current.clientHeight,
+            });
+          }
+        } catch {
+          // ignore — chart may have been removed
         }
       });
 
@@ -624,36 +644,42 @@ export function CandleChart({
     return () => {
       mounted = false;
 
-      // 1. Stop resize observer first
+      // 1. Capture chart instances and null refs FIRST so ResizeObserver
+      //    callback finds undefined refs if it fires after disconnect
+      const savedChart = chartRef.current;
+      const savedRsi   = rsiChartRef.current;
+      const savedMacd  = macdChartRef.current;
+      const savedStoch = stochChartRef.current;
+      const savedAtr   = atrChartRef.current;
+
+      chartRef.current      = undefined;
+      rsiChartRef.current   = undefined;
+      macdChartRef.current  = undefined;
+      stochChartRef.current = undefined;
+      atrChartRef.current   = undefined;
+
+      // 2. Disconnect ResizeObserver — refs are already null so any
+      //    in-flight callback will skip applyOptions safely
       roCleanup?.();
 
-      // 2. Save range
-      const range = chartRef.current?.timeScale().getVisibleLogicalRange();
+      // 3. Save viewport range before destroying
+      const range = savedChart?.timeScale().getVisibleLogicalRange();
       if (range) savedRangeRef.current = range;
 
-      // 3. Clear container contents before removing charts to prevent
-      //    TradingView from firing DOM mutations on detached nodes
+      // 4. Clear container contents to prevent TradingView from mutating
+      //    detached DOM nodes
       if (containerRef.current)      containerRef.current.innerHTML      = '';
       if (rsiContainerRef.current)   rsiContainerRef.current.innerHTML   = '';
       if (macdContainerRef.current)  macdContainerRef.current.innerHTML  = '';
       if (stochContainerRef.current) stochContainerRef.current.innerHTML = '';
       if (atrContainerRef.current)   atrContainerRef.current.innerHTML   = '';
 
-      // 4. Remove chart instances
-      try { chartRef.current?.remove(); }      catch { /* ignore */ }
-      chartRef.current = undefined;
-
-      try { rsiChartRef.current?.remove(); }   catch { /* ignore */ }
-      rsiChartRef.current = undefined;
-
-      try { macdChartRef.current?.remove(); }  catch { /* ignore */ }
-      macdChartRef.current = undefined;
-
-      try { stochChartRef.current?.remove(); } catch { /* ignore */ }
-      stochChartRef.current = undefined;
-
-      try { atrChartRef.current?.remove(); }   catch { /* ignore */ }
-      atrChartRef.current = undefined;
+      // 5. Remove chart instances
+      try { savedChart?.remove(); } catch { /* ignore */ }
+      try { savedRsi?.remove();   } catch { /* ignore */ }
+      try { savedMacd?.remove();  } catch { /* ignore */ }
+      try { savedStoch?.remove(); } catch { /* ignore */ }
+      try { savedAtr?.remove();   } catch { /* ignore */ }
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candles, indicators]);
