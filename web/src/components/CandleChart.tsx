@@ -133,12 +133,13 @@ export function CandleChart({
   useEffect(() => {
     if (!containerRef.current || candles.length === 0) return;
 
+    let mounted   = true;
     let roCleanup: (() => void) | undefined;
 
     void (async () => {
       const { createChart, ColorType, CrosshairMode, LineStyle } = await import('lightweight-charts');
 
-      if (!containerRef.current) return;
+      if (!mounted || !containerRef.current) return;
 
       // ── Clear stale series refs ─────────────────────────────────────────────
       if (seriesMapRef) seriesMapRef.current = {};
@@ -621,14 +622,26 @@ export function CandleChart({
     })();
 
     return () => {
+      mounted = false;
+
       const range = chartRef.current?.timeScale().getVisibleLogicalRange();
       if (range) savedRangeRef.current = range;
 
-      chartRef.current?.remove();      chartRef.current      = undefined;
-      rsiChartRef.current?.remove();   rsiChartRef.current   = undefined;
-      macdChartRef.current?.remove();  macdChartRef.current  = undefined;
-      stochChartRef.current?.remove(); stochChartRef.current = undefined;
-      atrChartRef.current?.remove();   atrChartRef.current   = undefined;
+      try { chartRef.current?.remove(); }      catch { /* ignore */ }
+      chartRef.current = undefined;
+
+      try { rsiChartRef.current?.remove(); }   catch { /* ignore */ }
+      rsiChartRef.current = undefined;
+
+      try { macdChartRef.current?.remove(); }  catch { /* ignore */ }
+      macdChartRef.current = undefined;
+
+      try { stochChartRef.current?.remove(); } catch { /* ignore */ }
+      stochChartRef.current = undefined;
+
+      try { atrChartRef.current?.remove(); }   catch { /* ignore */ }
+      atrChartRef.current = undefined;
+
       roCleanup?.();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
