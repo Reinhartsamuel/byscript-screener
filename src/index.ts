@@ -11,6 +11,7 @@ import { closeRedis, getRedis } from './persistence/redis';
 import { logger } from './utils/logger';
 import { initPool, startAll, stopAll } from './worker/scannerPool';
 import { runGapRecovery } from './jobs/gapRecovery';
+import { startFcsForexFeed } from './feed/fcsForexFeed';
 
 async function main(): Promise<void> {
   // ── Historical replay mode ──────────────────────────────────────────────────
@@ -135,6 +136,9 @@ async function runLive(): Promise<void> {
 
   // ── Start Telegram update polling (for user connection flow) ─────────────────
   startPolling();
+
+  // ── FCS Forex WebSocket feed (Phase 1: log only) ─────────────────────────────
+  startFcsForexFeed();
 
   // ── Feeds: skip entirely when FEEDS_DISABLED=true (or DRY_RUN=true) ──────────
   if (config.flags.feedsDisabled) {
