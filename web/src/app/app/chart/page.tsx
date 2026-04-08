@@ -324,6 +324,7 @@ export default function ChartPage() {
   const tzWrapperRef     = useRef<HTMLDivElement>(null);
   const seriesMapRef     = useRef<Record<string, any>>({});
   const assetsRef        = useRef<InventoryAsset[]>([]);
+  const abortRef         = useRef<AbortController | null>(null);
 
   const { indicators, setIndicators, visibility, toggleVisibility } = useIndicators();
 
@@ -443,26 +444,37 @@ export default function ChartPage() {
   }, [assets]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
+    // Cancel any in-flight load
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+    const { signal } = abortRef.current;
+
     setLoading(true);
     setError(null);
+    setCandles([]); // force CandleChart unmount while loading new asset
+
     try {
       const asset = assetsRef.current.find((a) => a.symbol === symbol);
       const bars = await getCandles(
         symbol, timeframe, CANDLE_LIMIT,
-        asset?.provider  ?? 'binance',
-        asset?.category  ?? 'crypto',
-        asset?.market    ?? 'futures',
+        asset?.provider ?? 'binance',
+        asset?.category ?? 'crypto',
+        asset?.market   ?? 'futures',
       );
+
+      if (signal.aborted) return; // superseded by a newer load
+
       setCandles(bars);
     } catch (e) {
+      if (signal.aborted) return;
       setError(e instanceof Error ? e.message : 'Failed to load candles');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [symbol, timeframe]); // assets removed — use assetsRef to avoid re-triggering load on inventory fetch
 
   useEffect(() => {
-    const t = setTimeout(() => { void load(); }, 150);
+    const t = setTimeout(() => { void load(); }, 200);
     return () => clearTimeout(t);
   }, [load]);
 
