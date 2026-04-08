@@ -323,6 +323,7 @@ export default function ChartPage() {
   const pickerWrapperRef = useRef<HTMLDivElement>(null);
   const tzWrapperRef     = useRef<HTMLDivElement>(null);
   const seriesMapRef     = useRef<Record<string, any>>({});
+  const assetsRef        = useRef<InventoryAsset[]>([]);
 
   const { indicators, setIndicators, visibility, toggleVisibility } = useIndicators();
 
@@ -429,7 +430,8 @@ export default function ChartPage() {
         seen.add(a.symbol);
         return true;
       });
-      setAssets(unique);
+      assetsRef.current = unique; // update ref immediately (no re-render, no load re-trigger)
+      setAssets(unique);          // update state for UI only
     });
   }, []);
 
@@ -444,7 +446,7 @@ export default function ChartPage() {
     setLoading(true);
     setError(null);
     try {
-      const asset = assets.find((a) => a.symbol === symbol);
+      const asset = assetsRef.current.find((a) => a.symbol === symbol);
       const bars = await getCandles(
         symbol, timeframe, CANDLE_LIMIT,
         asset?.provider  ?? 'binance',
@@ -457,10 +459,10 @@ export default function ChartPage() {
     } finally {
       setLoading(false);
     }
-  }, [symbol, timeframe, assets]);
+  }, [symbol, timeframe]); // assets removed — use assetsRef to avoid re-triggering load on inventory fetch
 
   useEffect(() => {
-    const t = setTimeout(() => { void load(); }, 50);
+    const t = setTimeout(() => { void load(); }, 150);
     return () => clearTimeout(t);
   }, [load]);
 
