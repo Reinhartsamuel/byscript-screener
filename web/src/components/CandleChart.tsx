@@ -624,9 +624,22 @@ export function CandleChart({
     return () => {
       mounted = false;
 
+      // 1. Stop resize observer first
+      roCleanup?.();
+
+      // 2. Save range
       const range = chartRef.current?.timeScale().getVisibleLogicalRange();
       if (range) savedRangeRef.current = range;
 
+      // 3. Clear container contents before removing charts to prevent
+      //    TradingView from firing DOM mutations on detached nodes
+      if (containerRef.current)      containerRef.current.innerHTML      = '';
+      if (rsiContainerRef.current)   rsiContainerRef.current.innerHTML   = '';
+      if (macdContainerRef.current)  macdContainerRef.current.innerHTML  = '';
+      if (stochContainerRef.current) stochContainerRef.current.innerHTML = '';
+      if (atrContainerRef.current)   atrContainerRef.current.innerHTML   = '';
+
+      // 4. Remove chart instances
       try { chartRef.current?.remove(); }      catch { /* ignore */ }
       chartRef.current = undefined;
 
@@ -641,8 +654,6 @@ export function CandleChart({
 
       try { atrChartRef.current?.remove(); }   catch { /* ignore */ }
       atrChartRef.current = undefined;
-
-      roCleanup?.();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candles, indicators]);
