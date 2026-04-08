@@ -1,14 +1,17 @@
 import { Router, Request, Response } from 'express';
 import express from 'express';
+import https from 'https';
 import {
   getCandles,
   bulkInsertCandles,
 } from '../../persistence/repositories/candleRepo';
+import { query, isPostgresEnabled } from '../../persistence/db';
+import type { Candle } from '../../feed/types';
 
 export const candleRouter = Router();
 
 const VALID_CATEGORIES = ['crypto', 'stocks', 'forex', 'commodities'];
-const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda'];
+const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda', 'twelvedata'];
 const VALID_MARKETS    = ['spot', 'futures', 'margin', 'cfd'];
 const VALID_TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
@@ -95,6 +98,209 @@ candleRouter.post(
     } catch (err) {
       console.error('[import] error:', err);
       res.status(500).json({ error: 'Import failed', detail: String(err) });
+    }
+  },
+);
+
+// ─── GET /candles/inventory ──────────────────────────────────────────────────
+
+candleRouter.get('/inventory', async (req: Request, res: Response) => {
+  try {
+    if (!isPostgresEnabled()) {
+      res.json({ data: [] });
+      return;
+    }
+    const rows = await query<{
+      symbol:    string;
+      category:  string;
+      provider:  string;
+      market:    string;
+      timeframe: string;
+      count:     string;
+      oldest:    string | null;
+      newest:    string | null;
+    }>(
+      `SELECT symbol, category, provider, market, timeframe,
+              COUNT(*)             AS count,
+              MIN(open_time)::text AS oldest,
+              MAX(open_time)::text AS newest
+       FROM candles
+       GROUP BY symbol, category, provider, market, timeframe
+       ORDER BY symbol, timeframe`,
+    );
+    res.json({
+      data: rows.map((r) => ({
+        symbol:    r.symbol,
+        category:  r.category,
+        provider:  r.provider,
+        market:    r.market,
+        timeframe: r.timeframe,
+        count:     parseInt(r.count, 10),
+        oldest:    r.oldest ? Number(r.oldest) : null,
+        newest:    r.newest ? Number(r.newest) : null,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch inventory' });
+  }
+});
+
+// ─── DELETE /candles/symbol ───────────────────────────────────────────────────
+
+candleRouter.delete(
+  '/symbol',
+  express.json({ limit: '1mb' }),
+  async (req: Request, res: Response) => {
+    const { symbol, category, provider, market } = req.body as {
+      symbol: string; category: string; provider: string; market: string;
+    };
+    if (!symbol || !category || !provider || !market) {
+      res.status(400).json({ error: 'symbol, category, provider, market required' });
+      return;
+    }
+    try {
+      await query(
+        `DELETE FROM candles WHERE symbol=$1 AND category=$2 AND provider=$3 AND market=$4`,
+        [symbol.toUpperCase(), category.toLowerCase(), provider.toLowerCase(), market.toLowerCase()],
+      );
+      res.json({ deleted: true, symbol: symbol.toUpperCase() });
+    } catch (err) {
+      res.status(500).json({ error: 'Delete failed', detail: String(err) });
+    }
+  },
+);
+
+// ─── Twelve Data fetch helper ────────────────────────────────────────────────
+
+async function fetchFromTwelveData(opts: {
+  api_key:   string;
+  symbol:    string;
+  interval:  string;
+  from:      string;
+  to:        string;
+  db_symbol: string;
+}): Promise<Candle[]> {
+  const { api_key, symbol, interval, from, to, db_symbol } = opts;
+
+  const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(symbol)}&interval=${interval}&start_date=${from}&end_date=${to}&outputsize=5000&order=ASC&timezone=UTC&apikey=${api_key}`;
+
+  const raw = await new Promise<string>((resolve, reject) => {
+    https.get(url, (res) => {
+      let data = '';
+      res.on('data', (chunk: Buffer) => { data += chunk; });
+      res.on('end', () => resolve(data));
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+
+  const json = JSON.parse(raw) as {
+    status?:  string;
+    code?:    number;
+    message?: string;
+    values?:  Array<{
+      datetime: string;
+      open:     string;
+      high:     string;
+      low:      string;
+      close:    string;
+      volume?:  string;
+    }>;
+  };
+
+  if (json.status === 'error' || json.code) {
+    throw new Error(json.message ?? 'Twelve Data API error');
+  }
+
+  if (!json.values || json.values.length === 0) return [];
+
+  return json.values.map((v) => {
+    const openTime  = new Date(v.datetime + ' UTC').getTime();
+    const closeTime = openTime + 3_600_000 - 1;
+    return {
+      symbol:              db_symbol.toUpperCase(),
+      interval:            '1h',
+      isClosed:            true,
+      openTime,
+      closeTime,
+      open:                parseFloat(v.open),
+      high:                parseFloat(v.high),
+      low:                 parseFloat(v.low),
+      close:               parseFloat(v.close),
+      volume:              parseFloat(v.volume ?? '0'),
+      quoteVolume:         0,
+      count:               0,
+      takerBuyVolume:      0,
+      takerBuyQuoteVolume: 0,
+    } satisfies Candle;
+  });
+}
+
+// ─── POST /candles/fetch-from-provider ───────────────────────────────────────
+
+interface FetchFromProviderBody {
+  provider_name: string;
+  symbol:        string;
+  db_symbol:     string;
+  interval:      string;
+  from:          string;
+  to:            string;
+  category:      string;
+  market:        string;
+}
+
+candleRouter.post(
+  '/fetch-from-provider',
+  express.json({ limit: '1mb' }),
+  async (req: Request, res: Response) => {
+    const {
+      provider_name, symbol, db_symbol,
+      interval, from, to, category, market,
+    } = req.body as FetchFromProviderBody;
+
+    if (!provider_name || !symbol || !db_symbol || !interval || !from || !to) {
+      res.status(400).json({ error: 'Missing required fields' });
+      return;
+    }
+    if (!VALID_CATEGORIES.includes(category?.toLowerCase())) {
+      res.status(400).json({ error: `Invalid category. Use: ${VALID_CATEGORIES.join(', ')}` });
+      return;
+    }
+    if (!VALID_MARKETS.includes(market?.toLowerCase())) {
+      res.status(400).json({ error: `Invalid market. Use: ${VALID_MARKETS.join(', ')}` });
+      return;
+    }
+
+    try {
+      let candles: Candle[] = [];
+
+      if (provider_name === 'twelvedata') {
+        const api_key = process.env.TWELVEDATA_API_KEY;
+        if (!api_key) {
+          res.status(500).json({ error: 'TWELVEDATA_API_KEY not configured in environment' });
+          return;
+        }
+        candles = await fetchFromTwelveData({ api_key, symbol, interval, from, to, db_symbol });
+      } else {
+        res.status(400).json({ error: `Unsupported provider: ${provider_name}` });
+        return;
+      }
+
+      if (candles.length === 0) {
+        res.json({ inserted: 0, skipped: 0, total: 0, message: 'No candles returned from provider' });
+        return;
+      }
+
+      let inserted = 0;
+      for (let i = 0; i < candles.length; i += IMPORT_BATCH_SIZE) {
+        const batch = candles.slice(i, i + IMPORT_BATCH_SIZE);
+        await bulkInsertCandles(batch, provider_name, category.toLowerCase(), market.toLowerCase());
+        inserted += batch.length;
+      }
+
+      res.json({ inserted, skipped: 0, total: candles.length });
+    } catch (err) {
+      console.error('[fetch-from-provider] error:', err);
+      res.status(500).json({ error: 'Fetch failed', detail: String(err) });
     }
   },
 );
