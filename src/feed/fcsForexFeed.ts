@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 
 const FCS_WS_URL = 'wss://ws-v4.fcsapi.com/ws';
-const FCS_API_KEY = process.env['FCS_API_KEY'] ?? 'fcs_socket_demo';
+const FCS_API_KEY = process.env['FCS_WEBSOCKET_KEY'] ?? 'fcs_socket_demo';
 
 export function startFcsForexFeed(): void {
   let ws: WebSocket;
