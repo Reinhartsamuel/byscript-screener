@@ -459,7 +459,10 @@ export default function ChartPage() {
     }
   }, [symbol, timeframe, assets]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const t = setTimeout(() => { void load(); }, 50);
+    return () => clearTimeout(t);
+  }, [load]);
 
   // ── Drawer handlers ──────────────────────────────────────────────────────────
 
@@ -974,8 +977,9 @@ export default function ChartPage() {
             </div>
           )}
 
-          {!error && candles.length > 0 && (
+          {!error && candles.length > 0 && !loading && (
             <CandleChart
+              key={`${symbol}-${timeframe}`}
               candles={candles}
               indicators={visibleIndicators}
               timezone={timezone}
