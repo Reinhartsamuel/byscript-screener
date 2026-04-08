@@ -1,50 +1,38 @@
-import WebSocket from 'ws';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const FCSClient = require('./fcs-client-lib');
 
-const FCS_WS_URL = 'wss://ws-v4.fcsapi.com/ws';
 const FCS_API_KEY = process.env['FCS_API_KEY'] ?? 'fcs_socket_demo';
 
 export function startFcsForexFeed(): void {
-  let ws: WebSocket;
-  let pingInterval: NodeJS.Timeout;
+  const client = new FCSClient(FCS_API_KEY, 'wss://ws-v4.fcsapi.com/ws');
 
-  function connect(): void {
-    console.log('[FCS] Connecting...');
-    ws = new WebSocket(`${FCS_WS_URL}?access_key=${FCS_API_KEY}`);
+  client.reconnectDelay = 5000;
+  client.reconnectlimit = 10;
 
-    ws.on('open', () => {
-      console.log('[FCS] Connected');
+  client.connect();
 
-      const quoteMsg  = JSON.stringify({ ac: 'subscribe', params: 'FX:XAUUSD',    types: 'quote'  });
-      const candleMsg = JSON.stringify({ ac: 'subscribe', params: 'FX:XAUUSD_60', types: 'candle' });
+  client.onconnected = () => {
+    console.log('[FCS] Connected');
+    client.join('FX:XAUUSD', '60');
+    console.log('[FCS] Subscribed to FX:XAUUSD 1h');
+  };
 
-      console.log('[FCS] Sending:', quoteMsg);
-      ws.send(quoteMsg);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client.onmessage = (data: any) => {
+    // Phase 1: log everything
+    console.log('[FCS] Message:', JSON.stringify(data));
+  };
 
-      console.log('[FCS] Sending:', candleMsg);
-      ws.send(candleMsg);
-      pingInterval = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ ac: 'ping' }));
-          console.log('[FCS] Ping sent');
-        }
-      }, 25000);
-    });
+  client.onreconnect = () => {
+    console.log('[FCS] Reconnected');
+  };
 
-    ws.on('message', (raw) => {
-      // Phase 1: just log everything raw
-      console.log('[FCS] Message:', raw.toString());
-    });
+  client.onclose = () => {
+    console.log('[FCS] Connection closed');
+  };
 
-    ws.on('close', () => {
-      console.log('[FCS] Disconnected, reconnecting in 5s...');
-      clearInterval(pingInterval);
-      setTimeout(connect, 5000);
-    });
-
-    ws.on('error', (err) => {
-      console.error('[FCS] Error:', err.message);
-    });
-  }
-
-  connect();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  client.onerror = (err: any) => {
+    console.error('[FCS] Error:', err);
+  };
 }
