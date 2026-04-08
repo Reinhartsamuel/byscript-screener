@@ -13,11 +13,15 @@ export function startFcsForexFeed(): void {
 
     ws.on('open', () => {
       console.log('[FCS] Connected');
-      ws.send(JSON.stringify({
-        ac:        'subscribe',
-        params:    'FX:XAUUSD',
-        timeframe: '60',
-      }));
+
+      const quoteMsg  = JSON.stringify({ ac: 'subscribe', params: 'FX:XAUUSD',    types: 'quote'  });
+      const candleMsg = JSON.stringify({ ac: 'subscribe', params: 'FX:XAUUSD_60', types: 'candle' });
+
+      console.log('[FCS] Sending:', quoteMsg);
+      ws.send(quoteMsg);
+
+      console.log('[FCS] Sending:', candleMsg);
+      ws.send(candleMsg);
       pingInterval = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ ac: 'ping' }));
