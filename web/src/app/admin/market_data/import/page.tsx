@@ -9,7 +9,10 @@ const CHUNK_SIZE  = 100;
 const BATCH_LABEL = 100;
 const CATEGORIES  = ['crypto', 'stocks', 'forex', 'commodities'];
 const MARKETS     = ['spot', 'futures', 'margin', 'cfd'];
-const PROVIDERS_FETCH = [{ value: 'twelvedata', label: 'Twelve Data' }];
+const PROVIDERS_FETCH = [
+  { value: 'twelvedata', label: 'Twelve Data' },
+  { value: 'fcsapi',     label: 'FCS API'      },
+];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface ImportRow {
@@ -294,7 +297,10 @@ function FetchTab() {
   const [result,   setResult]   = useState<ImportResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const canFetch = symbol.trim() !== '' && dbSymbol.trim() !== '' && from !== '' && to !== '' && status !== 'fetching';
+  const canFetch = symbol.trim() !== ''
+    && dbSymbol.trim() !== ''
+    && (provider === 'fcsapi' || (from !== '' && to !== ''))
+    && status !== 'fetching';
 
   const handleFetch = async () => {
     setStatus('fetching'); setResult(null); setErrorMsg(null);
@@ -335,7 +341,23 @@ function FetchTab() {
         <div className="grid grid-cols-2 gap-4">
           <div className="col-span-2">
             <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">Provider</label>
-            <select value={provider} onChange={(e) => setProvider(e.target.value)}
+            <select
+              value={provider}
+              onChange={(e) => {
+                setProvider(e.target.value);
+                if (e.target.value === 'fcsapi') {
+                  setSymbol('XAUUSD');
+                  setDbSymbol('XAUUSD');
+                  setCategory('commodities');
+                  setMarket('spot');
+                }
+                if (e.target.value === 'twelvedata') {
+                  setSymbol('XAU/USD');
+                  setDbSymbol('XAUUSD');
+                  setCategory('commodities');
+                  setMarket('spot');
+                }
+              }}
               className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none">
               {PROVIDERS_FETCH.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
@@ -354,16 +376,24 @@ function FetchTab() {
             <input type="text" value={dbSymbol} onChange={(e) => setDbSymbol(e.target.value.toUpperCase())} placeholder="XAUUSD"
               className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none font-mono"/>
           </div>
-          <div>
-            <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">From</label>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
-          </div>
-          <div>
-            <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">To</label>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
-          </div>
+          {provider === 'fcsapi' ? (
+            <div className="col-span-2 rounded-lg bg-blue-500/10 border border-blue-500/30 px-4 py-3 text-sm text-blue-400">
+              ℹ️ FCS API free plan fetches the latest 600 candles (~30 days) regardless of date range.
+            </div>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">From</label>
+                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
+              </div>
+              <div>
+                <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">To</label>
+                <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
+              </div>
+            </>
+          )}
           <div>
             <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">Interval</label>
             <select value={interval} onChange={(e) => setInterval(e.target.value)}

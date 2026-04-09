@@ -11,7 +11,7 @@ import type { Candle } from '../../feed/types';
 export const candleRouter = Router();
 
 const VALID_CATEGORIES = ['crypto', 'stocks', 'forex', 'commodities'];
-const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda', 'twelvedata'];
+const VALID_PROVIDERS  = ['binance', 'bybit', 'okx', 'alpaca', 'oanda', 'twelvedata', 'fcsapi'];
 const VALID_MARKETS    = ['spot', 'futures', 'margin', 'cfd'];
 const VALID_TIMEFRAMES = ['1h', '4h', '1d', '1w'];
 
@@ -235,6 +235,67 @@ async function fetchFromTwelveData(opts: {
   });
 }
 
+// ─── FCS API fetch helper ────────────────────────────────────────────────────
+
+async function fetchFromFcsApi(
+  symbol:   string,
+  interval: string,
+): Promise<Candle[]> {
+  const apiKey = process.env.FCS_API_ACCESS_KEY ?? '';
+  if (!apiKey) throw new Error('FCS_API_ACCESS_KEY not configured');
+
+  const periodMap: Record<string, string> = {
+    '1h': '60', '4h': '240', '1d': '1D', '1w': '1W',
+  };
+  const period = periodMap[interval] ?? '60';
+
+  const allCandles: Candle[] = [];
+
+  // 2 pages × 300 candles = 600 candles max (~30 days of 1h data)
+  for (let page = 1; page <= 2; page++) {
+    const url = `https://api-v4.fcsapi.com/forex/history?symbol=${symbol}&period=${period}&type=commodity&length=300&page=${page}&access_key=${apiKey}`;
+
+    const res  = await fetch(url);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const json = await res.json() as any;
+
+    if (!json.status || !json.response) {
+      if (page === 2) break; // page 2 empty is normal when total < 300
+      throw new Error(`FCS API error: ${String(json.msg ?? 'Unknown error')}`);
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const candles = Object.values(json.response) as any[];
+
+    for (const c of candles) {
+      if (!c.t || !c.o || !c.h || !c.l || !c.c) continue;
+      allCandles.push({
+        symbol:              symbol.toUpperCase(),
+        interval,
+        openTime:            Number(c.t) * 1000,
+        closeTime:           (Number(c.t) + 3600) * 1000 - 1,
+        open:                parseFloat(c.o),
+        high:                parseFloat(c.h),
+        low:                 parseFloat(c.l),
+        close:               parseFloat(c.c),
+        volume:              parseFloat(c.v) || 0,
+        quoteVolume:         0,
+        count:               0,
+        takerBuyVolume:      0,
+        takerBuyQuoteVolume: 0,
+        isClosed:            true,
+      } satisfies Candle);
+    }
+
+    // No need for page 2 if fewer than 300 candles were returned
+    if (candles.length < 300) break;
+  }
+
+  // Return sorted ascending (oldest first) for consistent bulk insert
+  allCandles.sort((a, b) => a.openTime - b.openTime);
+  return allCandles;
+}
+
 // ─── POST /candles/fetch-from-provider ───────────────────────────────────────
 
 interface FetchFromProviderBody {
@@ -280,6 +341,8 @@ candleRouter.post(
           return;
         }
         candles = await fetchFromTwelveData({ api_key, symbol, interval, from, to, db_symbol });
+      } else if (provider_name === 'fcsapi') {
+        candles = await fetchFromFcsApi(symbol, interval);
       } else {
         res.status(400).json({ error: `Unsupported provider: ${provider_name}` });
         return;
