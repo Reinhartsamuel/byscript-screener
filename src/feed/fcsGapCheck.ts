@@ -1,27 +1,22 @@
 import { logger } from '../utils/logger';
 import { insertCandle } from '../persistence/repositories/candleRepo';
 import { query, isPostgresEnabled } from '../persistence/db';
+import type { FcsSymbolConfig } from '../config/fcsSymbols';
 
-const FCS_API_KEY      = process.env['FCS_API_ACCESS_KEY'] ?? '';
-const FCS_HISTORY_URL  = 'https://api-v4.fcsapi.com/forex/history';
-
-const DB_SYMBOL    = 'XAUUSD';
-const DB_TIMEFRAME = '1h';
-const DB_PROVIDER  = 'fcsapi';
-const DB_CATEGORY  = 'commodities';
-const DB_MARKET    = 'spot';
+const FCS_API_KEY     = process.env['FCS_API_ACCESS_KEY'] ?? '';
+const FCS_HISTORY_URL = 'https://api-v4.fcsapi.com/forex/history';
 
 /**
  * Called 1 minute after each candle close.
  * Checks which 1h candles are missing for today (UTC) and fetches them via FCS REST.
  */
-export async function runGapCheck(): Promise<void> {
+export async function runGapCheck(cfg: FcsSymbolConfig): Promise<void> {
   if (!isPostgresEnabled()) return;
 
-  logger.info('[FCS GapCheck] Running gap check for today...');
+  logger.info(`[FCS GapCheck] Running gap check for ${cfg.dbSymbol}...`);
 
-  const now            = new Date();
-  const startOfDayUtc  = new Date(Date.UTC(
+  const now           = new Date();
+  const startOfDayUtc = new Date(Date.UTC(
     now.getUTCFullYear(),
     now.getUTCMonth(),
     now.getUTCDate(),
@@ -29,14 +24,14 @@ export async function runGapCheck(): Promise<void> {
   ));
 
   // Build list of expected closed candle timestamps for today (up to current completed hour)
-  const currentHour = now.getUTCHours();
+  const currentHour         = now.getUTCHours();
   const expectedTimestamps: number[] = [];
   for (let h = 0; h < currentHour; h++) {
     expectedTimestamps.push(Math.floor(startOfDayUtc.getTime() / 1000) + h * 3600);
   }
 
   if (expectedTimestamps.length === 0) {
-    logger.info('[FCS GapCheck] No completed candles expected yet today');
+    logger.info(`[FCS GapCheck] No completed candles expected yet today for ${cfg.dbSymbol}`);
     return;
   }
 
@@ -50,11 +45,11 @@ export async function runGapCheck(): Promise<void> {
        AND open_time >= $4
        AND open_time <  $5`,
     [
-      DB_SYMBOL,
-      DB_TIMEFRAME,
-      DB_PROVIDER,
-      startOfDayUtc.getTime(),           // ms
-      now.getTime(),                     // ms
+      cfg.dbSymbol,
+      cfg.timeframe,
+      cfg.provider,
+      startOfDayUtc.getTime(),  // ms
+      now.getTime(),            // ms
     ],
   );
 
@@ -62,12 +57,12 @@ export async function runGapCheck(): Promise<void> {
   const missing     = expectedTimestamps.filter((ts) => !existingSet.has(ts));
 
   if (missing.length === 0) {
-    logger.info('[FCS GapCheck] All candles present ✓');
+    logger.info(`[FCS GapCheck] All candles present ✓ (${cfg.dbSymbol})`);
     return;
   }
 
   logger.warn(
-    `[FCS GapCheck] Missing ${missing.length} candle(s): ` +
+    `[FCS GapCheck] Missing ${missing.length} candle(s) for ${cfg.dbSymbol}: ` +
     missing.map((ts) => new Date(ts * 1000).toISOString()).join(', '),
   );
 
@@ -78,7 +73,7 @@ export async function runGapCheck(): Promise<void> {
 
   // Fetch from FCS REST with a small buffer
   const fetchLength = missing.length + 5;
-  const url = `${FCS_HISTORY_URL}?symbol=XAUUSD&period=1h&type=commodity&length=${fetchLength}&access_key=${FCS_API_KEY}`;
+  const url = `${FCS_HISTORY_URL}?symbol=${cfg.dbSymbol}&period=${cfg.wsTimeframe}&type=commodity&length=${fetchLength}&access_key=${FCS_API_KEY}`;
 
   try {
     const res  = await fetch(url);
@@ -100,29 +95,29 @@ export async function runGapCheck(): Promise<void> {
 
       await insertCandle(
         {
-          symbol:                DB_SYMBOL,
-          interval:              DB_TIMEFRAME,
-          openTime:              ts * 1000,
-          closeTime:             (ts + 3600) * 1000 - 1,
-          open:                  parseFloat(c.o),
-          high:                  parseFloat(c.h),
-          low:                   parseFloat(c.l),
-          close:                 parseFloat(c.c),
-          volume:                parseFloat(c.v) || 0,
-          quoteVolume:           0,
-          count:                 0,
-          takerBuyVolume:        0,
-          takerBuyQuoteVolume:   0,
-          isClosed:              true,
+          symbol:              cfg.dbSymbol,
+          interval:            cfg.timeframe,
+          openTime:            ts * 1000,
+          closeTime:           (ts + 3600) * 1000 - 1,
+          open:                parseFloat(c.o),
+          high:                parseFloat(c.h),
+          low:                 parseFloat(c.l),
+          close:               parseFloat(c.c),
+          volume:              parseFloat(c.v) || 0,
+          quoteVolume:         0,
+          count:               0,
+          takerBuyVolume:      0,
+          takerBuyQuoteVolume: 0,
+          isClosed:            true,
         },
-        DB_PROVIDER,
-        DB_CATEGORY,
-        DB_MARKET,
+        cfg.provider,
+        cfg.category,
+        cfg.market,
       );
       inserted++;
     }
 
-    logger.info(`[FCS GapCheck] Inserted ${inserted} missing candle(s)`);
+    logger.info(`[FCS GapCheck] Inserted ${inserted} missing candle(s) for ${cfg.dbSymbol}`);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     logger.error('[FCS GapCheck] REST fetch failed:', msg);
@@ -131,11 +126,10 @@ export async function runGapCheck(): Promise<void> {
 
 /**
  * Schedule a gap check to run 1 minute after a candle closes.
- * @param _closedCandleTime  epoch seconds of the closed candle (for context/logging)
  */
-export function scheduleGapCheck(_closedCandleTime: number): void {
+export function scheduleGapCheck(cfg: FcsSymbolConfig, _closedCandleTime: number): void {
   setTimeout(() => {
-    runGapCheck().catch((err: unknown) =>
+    runGapCheck(cfg).catch((err: unknown) =>
       logger.error('[FCS GapCheck] Uncaught error:', err),
     );
   }, 60 * 1000);

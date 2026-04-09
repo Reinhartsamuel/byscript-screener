@@ -3,19 +3,25 @@ import { insertCandle } from '../persistence/repositories/candleRepo';
 import { broadcastCandle } from '../server/sse';
 import { logger } from '../utils/logger';
 import { scheduleGapCheck } from './fcsGapCheck';
+import { FCS_SYMBOLS } from '../config/fcsSymbols';
 
 const FCS_WEBSOCKET_KEY = 'fcs_socket_demo';
 const FCS_WS_URL        = 'wss://ws-v4.fcsapi.com/ws';
 
-const DB_PROVIDER  = 'fcsapi';
-const DB_CATEGORY  = 'commodities';
-const DB_MARKET    = 'spot';
+interface SymbolState {
+  lastCandleTime: number;
+  lastCandle: { o: number; h: number; l: number; c: number; v: number } | null;
+}
 
 export function startFcsForexFeed(): void {
   let ws: WebSocket;
   let pingInterval: NodeJS.Timeout;
-  let lastCandleTime = 0;
-  let lastCandle: { o: number; h: number; l: number; c: number; v: number } | null = null;
+
+  // Per-symbol state keyed by wsSymbol (e.g. 'FX:XAUUSD')
+  const symbolState = new Map<string, SymbolState>();
+  for (const sym of FCS_SYMBOLS) {
+    symbolState.set(sym.wsSymbol, { lastCandleTime: 0, lastCandle: null });
+  }
 
   function connect(): void {
     logger.info('[FCS] Connecting...');
@@ -30,14 +36,16 @@ export function startFcsForexFeed(): void {
       let msg: any;
       try { msg = JSON.parse(raw.toString()); } catch { return; }
 
-      // ── Welcome → join XAUUSD 1h room ──────────────────────────────────────
+      // ── Welcome → join all configured symbols ───────────────────────────────
       if (msg.short === 'welcome' || msg.type === 'welcome') {
-        logger.info('[FCS] Welcome — joining FX:XAUUSD 1h');
-        ws.send(JSON.stringify({
-          type:      'join_symbol',
-          symbol:    'FX:XAUUSD',
-          timeframe: '60',
-        }));
+        for (const sym of FCS_SYMBOLS) {
+          logger.info(`[FCS] Joining ${sym.wsSymbol} @ ${sym.wsTimeframe}m`);
+          ws.send(JSON.stringify({
+            type:      'join_symbol',
+            symbol:    sym.wsSymbol,
+            timeframe: sym.wsTimeframe,
+          }));
+        }
         pingInterval = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
@@ -48,26 +56,34 @@ export function startFcsForexFeed(): void {
 
       // ── Joined room confirmation ────────────────────────────────────────────
       if (msg.type === 'message' && msg.short === 'joined_room') {
-        logger.info('[FCS] Joined room for FX:XAUUSD');
+        logger.info(`[FCS] Joined room: ${String(msg.symbol ?? '')}`);
         return;
       }
 
       if (msg.type !== 'price' || !msg.prices) return;
 
       const { mode } = msg.prices as { mode: string };
+      if (mode !== 'initial' && mode !== 'candle') return;
+
+      // Route message to the correct symbol config
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const wsSymbol = String((msg as any).symbol ?? '');
+      const cfg      = FCS_SYMBOLS.find((s) => s.wsSymbol === wsSymbol);
+      if (!cfg) return;
+
+      const state = symbolState.get(cfg.wsSymbol)!;
+      const p     = msg.prices;
 
       // ── Initial snapshot — seed state, do NOT insert to DB ─────────────────
       if (mode === 'initial') {
-        const p = msg.prices;
-        lastCandleTime = Number(p.t);
-        lastCandle     = { o: Number(p.o), h: Number(p.h), l: Number(p.l), c: Number(p.c), v: Number(p.v) || 0 };
-        logger.info(`[FCS] Initial candle seeded: t=${new Date(lastCandleTime * 1000).toISOString()} c=${p.c}`);
+        state.lastCandleTime = Number(p.t);
+        state.lastCandle     = { o: Number(p.o), h: Number(p.h), l: Number(p.l), c: Number(p.c), v: Number(p.v) || 0 };
+        logger.info(`[FCS] Initial candle seeded: ${cfg.dbSymbol} t=${new Date(state.lastCandleTime * 1000).toISOString()} c=${p.c}`);
         return;
       }
 
-      // ── Live candle update ─────────────────────────────────────────────────
+      // ── Live candle update ──────────────────────────────────────────────────
       if (mode === 'candle') {
-        const p = msg.prices;
         const t = Number(p.t);
         const o = Number(p.o);
         const h = Number(p.h);
@@ -75,15 +91,15 @@ export function startFcsForexFeed(): void {
         const c = Number(p.c);
         const v = Number(p.v) || 0;
 
-        if (lastCandleTime !== 0 && t !== lastCandleTime) {
-          // Previous candle just closed — lastCandle holds its final OHLCV
-          const closedOpenTime = lastCandleTime;
-          const closed         = lastCandle!;
+        if (state.lastCandleTime !== 0 && t !== state.lastCandleTime) {
+          // Previous candle just closed — state.lastCandle holds its final OHLCV
+          const closedOpenTime = state.lastCandleTime;
+          const closed         = state.lastCandle!;
 
           insertCandle(
             {
-              symbol:              'XAUUSD',
-              interval:            '1h',
+              symbol:              cfg.dbSymbol,
+              interval:            cfg.timeframe,
               openTime:            closedOpenTime * 1000,
               closeTime:           t * 1000 - 1,
               open:                closed.o,
@@ -97,25 +113,24 @@ export function startFcsForexFeed(): void {
               takerBuyQuoteVolume: 0,
               isClosed:            true,
             },
-            DB_PROVIDER,
-            DB_CATEGORY,
-            DB_MARKET,
+            cfg.provider,
+            cfg.category,
+            cfg.market,
           )
             .then(() => {
-              logger.info(`[FCS] Candle closed & inserted: ${new Date(closedOpenTime * 1000).toISOString()}`);
-              broadcastCandle('XAUUSD', '1h');
-              scheduleGapCheck(closedOpenTime);
+              logger.info(`[FCS] Candle closed & inserted: ${cfg.dbSymbol} ${new Date(closedOpenTime * 1000).toISOString()}`);
+              broadcastCandle(cfg.dbSymbol, cfg.timeframe);
+              scheduleGapCheck(cfg, closedOpenTime);
             })
             .catch((err: unknown) => logger.error('[FCS] Insert failed:', err));
         }
 
         // Update live state
-        lastCandle     = { o, h, l, c, v };
-        lastCandleTime = t;
+        state.lastCandle     = { o, h, l, c, v };
+        state.lastCandleTime = t;
 
         // Broadcast live (non-closed) update to frontend
-        broadcastCandle('XAUUSD', '1h');
-        return;
+        broadcastCandle(cfg.dbSymbol, cfg.timeframe);
       }
 
       // askbid, profile → ignore silently

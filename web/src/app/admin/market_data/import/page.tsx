@@ -297,9 +297,18 @@ function FetchTab() {
   const [result,   setResult]   = useState<ImportResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const daysDiff = from && to
+    ? Math.ceil((new Date(to).getTime() - new Date(from).getTime()) / (1000 * 60 * 60 * 24))
+    : 0;
+
+  const fcsRangeWarning = provider === 'fcsapi' && daysDiff > 30
+    ? `Range ${daysDiff} days may exceed available data. Recommended max: 30 days.`
+    : null;
+
   const canFetch = symbol.trim() !== ''
     && dbSymbol.trim() !== ''
-    && (provider === 'fcsapi' || (from !== '' && to !== ''))
+    && from !== ''
+    && to !== ''
     && status !== 'fetching';
 
   const handleFetch = async () => {
@@ -349,7 +358,7 @@ function FetchTab() {
                   setSymbol('XAUUSD');
                   setDbSymbol('XAUUSD');
                   setCategory('commodities');
-                  setMarket('spot');
+                  setMarket('cfd');
                 }
                 if (e.target.value === 'twelvedata') {
                   setSymbol('XAU/USD');
@@ -376,24 +385,26 @@ function FetchTab() {
             <input type="text" value={dbSymbol} onChange={(e) => setDbSymbol(e.target.value.toUpperCase())} placeholder="XAUUSD"
               className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none font-mono"/>
           </div>
-          {provider === 'fcsapi' ? (
+          {provider === 'fcsapi' && (
             <div className="col-span-2 rounded-lg bg-blue-500/10 border border-blue-500/30 px-4 py-3 text-sm text-blue-400">
-              ℹ️ FCS API free plan fetches the latest 600 candles (~30 days) regardless of date range.
+              ℹ️ FCS API fetches up to 3 pages × 300 candles. Date range is filtered client-side. Maximum recommended range: 30 days.
             </div>
-          ) : (
-            <>
-              <div>
-                <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">From</label>
-                <input type="date" value={from} onChange={(e) => setFrom(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
-              </div>
-              <div>
-                <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">To</label>
-                <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
-              </div>
-            </>
           )}
+          {fcsRangeWarning && (
+            <div className="col-span-2 rounded-lg bg-amber-500/10 border border-amber-500/30 px-4 py-3 text-sm text-amber-400">
+              ⚠️ {fcsRangeWarning}
+            </div>
+          )}
+          <div>
+            <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">From</label>
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
+          </div>
+          <div>
+            <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">To</label>
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg)] border border-[var(--border)] text-[var(--text)] focus:border-indigo-500 outline-none"/>
+          </div>
           <div>
             <label className="block text-xs text-[var(--text-muted)] mb-1.5 font-medium uppercase tracking-wide">Interval</label>
             <select value={interval} onChange={(e) => setInterval(e.target.value)}
